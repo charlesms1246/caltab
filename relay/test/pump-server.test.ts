@@ -43,6 +43,9 @@ test("a coin limit that JavaScript prints as 4.205e-7 goes from the PUT to the r
       assert.doesNotMatch(html, /Do not sign/);
       assert.match(html, side === "buy" ? /Worst case you pay<\/th><td>0\.000004205 SOL/ : /Worst case you receive<\/th><td>0\.000004205 SOL/);
       assert.match(html, /1,000 DEMO/);
+      // SOL is 100 dollars: 0.000004205 SOL is about $0.00042, and the deposit of 0.001 SOL is $0.10
+      assert.match(html, side === "buy" ? /Worst case you pay<\/th><td>0\.000004205 SOL \(about \$0\.00042\)/ : /Worst case you receive<\/th><td>0\.000004205 SOL \(about \$0\.00042\)/);
+      assert.match(html, /0\.001 SOL \(about \$0\.10\) deposit/);
       assert.match(html, /Before you buy|Worst case/);
       assert.equal(/Before you buy/.test(html), side === "buy"); // advice on buys only
     }

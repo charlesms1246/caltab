@@ -265,3 +265,26 @@ test("a migrated coin's pool is read at its canonical address, never by listing 
   const none = { getAccountInfo: () => ({ send: async () => ({ value: null }) }), getProgramAccounts: () => ({ send: async () => { throw new Error("Too many accounts requested"); } }) } as never;
   assert.equal(await ammPool(none, mint), null);
 });
+
+test("every SOL amount on the page has its dollars beside it, and with no SOL price the SOL stands alone", async () => {
+  const { describePump, pumpLines, money } = await import("../src/pump-review.ts");
+  const { page } = await import("../src/review.ts");
+  const view = await describePump(await buildTransaction(row, venue, lifetime), venue);
+  const est = { sol: 62_000n, fee: 700n, feeBps: 125 };
+  // SOL at 60 dollars
+  const priced = Object.fromEntries(pumpLines(view, est, view.market, 60));
+  assert.equal(priced["You give"], "about 0.000062 SOL (about $0.0037), never more than 0.00000005 SOL (about $0.000003)");
+  assert.equal(priced["Worst case you pay"], "0.00000005 SOL (about $0.000003)");
+  assert.equal(priced["pump.fun fee"], "about 0.0000007 SOL (about $0.000042) (1.25%), already counted above");
+  // no price: the SOL alone, as before, with no dollar sign anywhere
+  const blind = pumpLines(view, est, view.market, null).map(([, v]) => v).join("\n");
+  assert.doesNotMatch(blind, /\$|about \$/);
+  assert.match(blind, /about 0\.000062 SOL, never more than 0\.00000005 SOL/);
+  // small and large amounts read as people read them
+  assert.deepEqual([money(0.0017), money(0.0000017), money(0.1), money(12.3456), money(0)], ["0.0017", "0.0000017", "0.10", "12.35", "0"]);
+  // the deposit sentence too: it is a SOL amount on the same page
+  const deposited = { ...view, deposit: 1_000_000 };
+  const signing = { ...row, mode: "sign" };
+  assert.match(await page(signing, deposited as never, [], null, "", null, pumpLines(view, null), null, 60), /0\.001 SOL \(about \$0\.06\) deposit/);
+  assert.match(await page(signing, deposited as never, [], null, "", null, pumpLines(view, null), null, null), /0\.001 SOL deposit/);
+});

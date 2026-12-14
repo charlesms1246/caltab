@@ -878,7 +878,9 @@ export function relay(
         const est = coin && rpc ? await expected(rpc, view.mint, row.side, scale(row.units, 6)!).catch(() => null) : null;
         // advice before a buy only; if the check fails the order can still be signed
         const advice = coin && row.side === "buy" ? await tokenCheck(view.mint, "devnet").catch(() => "failed" as const) : null;
-        return reply(200, "text/html; charset=utf-8", await page(row, view, problems, link, closed, signUrl, coin ? pumpLines(view, est) : null, advice));
+        // every SOL amount on a coin's page has its dollars beside it; with no SOL price it shows the SOL alone
+        const solUsd = coin ? await price("So11111111111111111111111111111111111111112").catch(() => null) : null;
+        return reply(200, "text/html; charset=utf-8", await page(row, view, problems, link, closed, signUrl, coin ? pumpLines(view, est, view.market, solUsd) : null, advice, solUsd));
       }
       const given = sha(req.headers.authorization ?? "");
       const is = (want: Buffer | null) => want !== null && timingSafeEqual(given, want);

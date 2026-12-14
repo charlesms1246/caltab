@@ -145,19 +145,32 @@ export function pumpDifferences(view: PumpView, row: Row): string[] {
   return checks.filter(([, ok]) => !ok).map(([name]) => name);
 }
 
-const sol = (lamports: bigint | number) => `${(Number(lamports) / 1e9).toFixed(9).replace(/0+$/, "").replace(/\.$/, "")} SOL`;
+// dollars the way a person reads a small amount: two figures, never in e-notation
+export const money = (usd: number) => {
+  if (!(usd > 0)) return "0";
+  // two significant figures, then no trailing zeros past the cents
+  const fixed = usd >= 1 ? usd.toFixed(2) : usd.toFixed(Math.min(10, 1 - Math.floor(Math.log10(usd))));
+  return fixed.replace(/(\.\d\d\d*?)0+$/, "$1");
+};
+
+// A SOL amount, with its dollars beside it when SOL has a price; without one, the SOL alone, never a guess.
+const sol = (lamports: bigint | number, solUsd: number | null = null) => {
+  const amount = Number(lamports) / 1e9;
+  return `${amount.toFixed(9).replace(/0+$/, "").replace(/\.$/, "")} SOL${solUsd ? ` (about $${money(amount * solUsd)})` : ""}`;
+};
 const tokens = (n: number) => `${n.toLocaleString("en-US", { maximumFractionDigits: 6 })}`;
 
 // What the review page says, in plain words. `est` is the pool's own figure right now, or null if it cannot be read.
-export function pumpLines(view: PumpView, est: { sol: bigint; fee: bigint; feeBps: number } | null, symbol = view.market): [string, string][] {
+// `solUsd` is CoinGecko's price of SOL in dollars, or null when it has none.
+export function pumpLines(view: PumpView, est: { sol: bigint; fee: bigint; feeBps: number } | null, symbol = view.market, solUsd: number | null = null): [string, string][] {
   const buy = view.side === "buy";
   const coins = `${tokens(view.units)} ${symbol}`;
-  const about = est ? `about ${sol(est.sol)}` : "about the pool's price (we couldn't read it just now)";
+  const about = est ? `about ${sol(est.sol, solUsd)}` : "about the pool's price (we couldn't read it just now)";
   return [
-    ["You give", buy ? `${about}, never more than ${sol(view.bound)}` : coins],
-    ["You get", buy ? coins : `${about}, never less than ${sol(view.bound)}`],
-    [buy ? "Worst case you pay" : "Worst case you receive", sol(view.bound)],
-    ["pump.fun fee", est ? `about ${sol(est.fee)} (${est.feeBps / 100}%), already counted above` : "included in the amounts above"],
+    ["You give", buy ? `${about}, never more than ${sol(view.bound, solUsd)}` : coins],
+    ["You get", buy ? coins : `${about}, never less than ${sol(view.bound, solUsd)}`],
+    [buy ? "Worst case you pay" : "Worst case you receive", sol(view.bound, solUsd)],
+    ["pump.fun fee", est ? `about ${sol(est.fee, solUsd)} (${est.feeBps / 100}%), already counted above` : "included in the amounts above"],
     ["This order expires", new Date(view.notAfter * 1000).toISOString().replace("T", " ").replace(".000Z", " UTC")],
     ["Wallet", view.wallet],
   ];
