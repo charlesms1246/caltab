@@ -5,15 +5,17 @@ import { annotated, words, type Calendar, type Written } from "./calendar.ts";
 import type { Sheets, Write } from "./google.ts";
 import { feePct, parseIntent, understand, SWAP_NOTE, type Parsed } from "./intent.ts";
 import { intentId, orderRow } from "./intents.ts";
+import { withMints } from "./mints.ts";
 import type { Relay } from "./orders.ts";
 import { testnetPositions } from "./recurring.ts";
 
 const OPEN = ["", "pending", "refused"];
 const source = (e: { id: string }) => `calendar:${e.id}`;
 
-export async function titles(s: Sheets, relay: Relay, cal: Calendar, wallet: string, network: string, state: any, now: number) {
+export async function titles(s: Sheets, relay: Relay, cal: Calendar, wallet: string, network: string, state: any, now: number, ordersOn: "devnet" | "mainnet" = "devnet") {
   const written = await cal.written?.(now - 86_400_000);
   if (!written) return;
+  state = await withMints(relay, ordersOn, written.map((e) => String(e.summary ?? "")), state);
   const tabs = (await s.meta()).sheets.map((x: any) => x.properties.title);
   const [orders, stored] = await s.get([L.orderStatus, L.repeats]);
   // recurring lines made from events: line id to event id

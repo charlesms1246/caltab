@@ -29,7 +29,7 @@ export function fillEstimate(r: Cell[], mark: number | null | undefined, now: nu
 export const TAP_LABEL = "tap (quick button)";
 
 /** The relay row for one sheet row, or the reason it cannot be one. */
-export function parse(r: Cell[], wallet: string): OrderBody | string {
+export function parse(r: Cell[], wallet: string, ordersOn: "devnet" | "mainnet" = "devnet"): OrderBody | string {
   const [, market, side, units, limitPrice, from, to, mode, reduceOnly, cap] = r;
   if (!wallet) return "set the wallet in Settings";
   if (side !== "buy" && side !== "sell") return "side must be buy or sell";
@@ -47,10 +47,11 @@ export function parse(r: Cell[], wallet: string): OrderBody | string {
   return {
     wallet, market: String(market), side, units, limitPrice, notBefore: ms(from), notAfter: ms(to), mode: how,
     reduceOnly: reduceOnly === true, ...(capped ? { maxUnits: cap } : {}), ...(guard ? { pyth: true } : {}),
+    ...(ordersOn === "mainnet" ? { network: "mainnet" as const } : {}),
   };
 }
 
-export async function syncOrders(s: Sheets, relay: Relay, cal: Calendar | null, wallet: string, markets: any = {}, hideLinks = false, surface = "sheet") {
+export async function syncOrders(s: Sheets, relay: Relay, cal: Calendar | null, wallet: string, markets: any = {}, hideLinks = false, surface = "sheet", ordersOn: "devnet" | "mainnet" = "devnet") {
   // on a sheet others can view, the signing link stays in the calendar only
   const shown = (i: number, link: string) =>
     !hideLinks || !link ? link : Number(rows[i][6]) - Number(rows[i][5]) < 15 / 1440 ? "hidden (no calendar event under 15 minutes)" : "open from your calendar";
@@ -73,7 +74,7 @@ export async function syncOrders(s: Sheets, relay: Relay, cal: Calendar | null, 
       x.id, String(x.market), x.side, x.units, x.limitPrice, serial(x.notBefore), serial(x.notAfter), "sign", x.reduceOnly === true, "",
       "", "", "", "", "", "", "", "", "", "drafted by your AI",
     ];
-    const body = parse(row, wallet);
+    const body = parse(row, wallet, ordersOn);
     if (typeof body === "string") continue;
     await s.set([[`Orders!A${slot + 2}:T${slot + 2}`, [row]]]);
     while (rows.length < slot) rows.push([]);
@@ -120,7 +121,7 @@ export async function syncOrders(s: Sheets, relay: Relay, cal: Calendar | null, 
     // the line column says when a row came from a calendar title or a Notion page instead
     const line = String(rows[i][19] ?? "");
     const from = line.startsWith("calendar:") || Object.hasOwn(fromEvents, line) ? "calendar" : line === "notion" ? "notion" : surface;
-    const { status, problem, state } = await offer(relay, states, known, id, parse(rows[i], known[id]?.wallet ?? wallet), from);
+    const { status, problem, state } = await offer(relay, states, known, id, parse(rows[i], known[id]?.wallet ?? wallet, ordersOn), from);
     const f = state?.fill;
     out.push([status, problem, shown(i, state?.link ?? ""), f?.price ?? "", f?.units ?? "", f?.fee ?? "", state?.receipt ?? "", f ? serial(f.time) : ""]);
   }

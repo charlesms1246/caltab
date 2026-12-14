@@ -4,6 +4,8 @@ export const LAYOUT = {
   walletCell: "Settings!B1",
   runCell: "Settings!B2",
   positionsFrom: "Settings!B3",
+  /** where orders are made: Testnet (the default) or Mainnet */
+  ordersNetwork: "Settings!B4",
   share: "Settings!B5",
   /** what is actually shared: an empty B5 follows the hosted dashboard */
   shareInUse: "Settings!C5",

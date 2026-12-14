@@ -5,6 +5,7 @@ import { LAYOUT as L } from "../template/template.ts";
 import type { Cell, Sheets, Write } from "./google.ts";
 import type { Relay } from "./orders.ts";
 import { exact, feePct } from "./intent.ts";
+import { withMints } from "./mints.ts";
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
@@ -92,13 +93,14 @@ export function testnetPositions(relay: Relay, wallet: string, network: string, 
 }
 
 /** `state` is the tick's state of the first wallet, read from `network`. */
-export async function recurring(s: Sheets, relay: Relay, wallet: string, network: string, state: any, now: number) {
+export async function recurring(s: Sheets, relay: Relay, wallet: string, network: string, state: any, now: number, ordersOn: "devnet" | "mainnet" = "devnet") {
   const tabs = (await s.meta()).sheets.map((x: any) => x.properties.title);
   if (!tabs.includes("Recurring")) return;
   const [lines, orders, stored] = await s.get([L.recurring, L.orderStatus, L.known]);
   if (!lines.some((r) => r[1])) return;
   const known: Record<string, unknown> = JSON.parse(String(stored[0]?.[0] || "{}"));
   const rows = Array.from({ length: 100 }, (_, i) => orders[i] ?? []);
+  state = await withMints(relay, ordersOn, lines.map((r) => String(r[1] ?? "")), state);
 
   const position = testnetPositions(relay, wallet, network, state);
 

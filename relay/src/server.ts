@@ -34,7 +34,7 @@ import { AMM, type PumpMarket, type PumpVenue } from "./pump.ts";
 import { expected, liveCoin, resolveCoin } from "./pump-read.ts";
 import { describePump, pumpDifferences, pumpLines } from "./pump-review.ts";
 import { scale } from "./pump.ts";
-import { pumpMarkets } from "./pump-market.ts";
+import { mintMarkets, pumpMarkets } from "./pump-market.ts";
 import { holdings } from "./holdings.ts";
 import { tokenCheck } from "./check.ts";
 import { poolPrice } from "./pump-read.ts";
@@ -756,16 +756,19 @@ export function relay(
       // pump.fun coins of this network, valued in USD by CoinGecko's SOL price; a mark is null while SOL cannot be priced
       const coins = network === "mainnet" ? pumpMainnet : pump;
       const coinRpc = network === "mainnet" ? mainnetRpc : rpc;
-      const [list, stats, state, listed] = await Promise.all([
+      // a mainnet coin named by its mint is looked up on the chain, whether or not it is listed (at most 10 at a time)
+      const asked = network === "mainnet" ? (symbols ?? []).filter((m) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m) && !coins?.markets.some((x) => x.symbol === m)).slice(0, 10) : [];
+      const [list, stats, state, listed, named] = await Promise.all([
         cached("/v1/view/exchange/markets", 60_000),
         cached("/v1/markets/stats/latest", 2_000),
         wallet && network === "mainnet" ? cached(`/v1/trader/state/${wallet}`, 2_000) : null,
         coins && coinRpc ? price("So11111111111111111111111111111111111111112").then((solUsd) => pumpMarkets(coinRpc, coins, solUsd, Date.now(), symbols)).catch(() => ({})) : {},
+        asked.length ? mintMarkets(mainnetRpc, asked, Date.now()).catch(() => ({})) : {},
       ]);
       return {
         asOf: Date.now(),
         network,
-        markets: { ...markets(list, stats.markets, symbols, Date.now()), ...listed },
+        markets: { ...markets(list, stats.markets, symbols, Date.now()), ...listed, ...named },
         account: state ? account(state, list, stats.markets) : wallet && network === "testnet" ? await testnetAccount(wallet, stats.markets, rows) : null,
       };
     }

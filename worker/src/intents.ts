@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { LAYOUT as L } from "../template/template.ts";
 import type { Cell, Sheets, Write } from "./google.ts";
 import { parseIntent, understand, type Order } from "./intent.ts";
+import { withMints } from "./mints.ts";
 import type { Relay } from "./orders.ts";
 import { testnetPositions } from "./recurring.ts";
 
@@ -20,12 +21,13 @@ export const idScope = { get: (): string => "" };
 export const intentId = (...parts: (string | number)[]) =>
   createHash("sha256").update([...(idScope.get() ? [idScope.get()] : []), ...parts].join("\n")).digest("hex").slice(0, 12);
 
-export async function intents(s: Sheets, relay: Relay, wallet: string, network: string, state: any, now: number) {
+export async function intents(s: Sheets, relay: Relay, wallet: string, network: string, state: any, now: number, ordersOn: "devnet" | "mainnet" = "devnet") {
   const tabs = (await s.meta()).sheets.map((x: any) => x.properties.title);
   if (!tabs.includes("Intents")) return;
   const [lines, orders] = await s.get([L.intents, L.orderStatus]);
   if (!lines.some((r) => r[0])) return;
   const rows = Array.from({ length: 100 }, (_, i) => orders[i] ?? []);
+  state = await withMints(relay, ordersOn, lines.map((r) => String(r[0] ?? "")), state);
   const position = testnetPositions(relay, wallet, network, state);
   const markets = Object.keys(state.markets);
   const writes: Write[] = [];
