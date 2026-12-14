@@ -3,7 +3,7 @@
 // MAINNET_RPC_URL, or the public endpoint; nothing is signed or sent.
 //   node scripts/pump-venue.ts <venue file> [--mainnet] [SYMBOL=mint]...
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { address, getAddressDecoder, getProgramDerivedAddress } from "@solana/kit";
+import { address, createSolanaRpc, getAddressDecoder, getProgramDerivedAddress } from "@solana/kit";
 import { AMM, CURVE, GLOBAL, tokenAccount } from "../src/pump.ts";
 import { resolveCoin } from "../src/pump-read.ts";
 import { patientRpc } from "../src/rpc.ts";
@@ -12,7 +12,11 @@ const [file, ...rest] = process.argv.slice(2);
 const mainnet = rest.includes("--mainnet");
 const coins = rest.filter((a) => a !== "--mainnet");
 if (!file) throw new Error("usage: pump-venue.ts <venue file> [--mainnet] [SYMBOL=mint]...");
-const rpc = patientRpc(mainnet ? process.env.MAINNET_RPC_URL || "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com");
+const url = mainnet ? process.env.MAINNET_RPC_URL || "https://api.mainnet-beta.solana.com" : process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
+// the endpoint must be the network asked for, whatever the environment says
+const genesis = await createSolanaRpc(url).getGenesisHash().send().catch(() => null);
+if (genesis !== (mainnet ? "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d" : "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG")) throw new Error(`the ${mainnet ? "mainnet" : "devnet"} endpoint is not ${mainnet ? "mainnet" : "devnet"}, or did not answer`);
+const rpc = patientRpc(url);
 const dec = getAddressDecoder();
 const read = async (a: string) => {
   const { value } = await rpc.getAccountInfo(address(a), { encoding: "base64" }).send();

@@ -240,3 +240,28 @@ test("the review reads a PumpSwap order back, and refuses one with anything extr
   const drain = [...base.slice(0, 1), getTransferSolInstruction({ source: owner, destination: address(f[2].key), amount: 1n }), ...base.slice(1)];
   await assert.rejects(describePump(build([await (await import("../src/once.ts")).onceInstruction(r.wallet, r.id), ...drain]), amm), /unexpected instructions/);
 });
+
+test("a migrated coin's pool is read at its canonical address, never by listing the program's accounts", async () => {
+  const { ammPool } = await import("../src/pump-read.ts");
+  const { AMM } = await import("../src/pump.ts");
+  const { getAddressEncoder, getProgramDerivedAddress, generateKeyPairSigner } = await import("@solana/kit");
+  const enc = getAddressEncoder();
+  const [baseVault, quoteVault] = await Promise.all([1, 2].map(async () => (await generateKeyPairSigner()).address));
+  const [authority] = await getProgramDerivedAddress({ programAddress: address("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"), seeds: [Buffer.from("pool-authority"), enc.encode(address(mint))] });
+  const [canonical] = await getProgramDerivedAddress({ programAddress: AMM, seeds: [Buffer.from("pool"), Buffer.alloc(2), enc.encode(authority), enc.encode(address(mint)), enc.encode(address("So11111111111111111111111111111111111111112"))] });
+  const pool = Buffer.alloc(301);
+  Buffer.from(enc.encode(baseVault)).copy(pool, 139);
+  Buffer.from(enc.encode(quoteVault)).copy(pool, 171);
+  const asked: string[] = [];
+  const rpc = (listing: "refused" | "empty") => ({
+    getAccountInfo: (a: string) => ({ send: async () => { asked.push("getAccountInfo"); return { value: a === canonical ? { owner: AMM, data: [pool.toString("base64"), "base64"] } : null }; } }),
+    getTokenAccountBalance: (a: string) => ({ send: async () => ({ value: { amount: a === quoteVault ? "85000000000" : "0" } }) }),
+    getProgramAccounts: () => ({ send: async () => { asked.push("getProgramAccounts"); if (listing === "refused") throw new Error("Too many accounts requested"); return []; } }),
+  }) as never;
+  const found = await ammPool(rpc("refused"), mint);
+  assert.deepEqual([found!.pool, found!.baseVault, found!.quoteVault, found!.sol], [canonical, baseVault, quoteVault, 85_000_000_000n]);
+  assert.ok(!asked.includes("getProgramAccounts"), "listed the program's accounts when the pool address was known");
+  // a coin with no canonical pool falls back to the listing; a provider that refuses it means no pool, not a crash
+  const none = { getAccountInfo: () => ({ send: async () => ({ value: null }) }), getProgramAccounts: () => ({ send: async () => { throw new Error("Too many accounts requested"); } }) } as never;
+  assert.equal(await ammPool(none, mint), null);
+});

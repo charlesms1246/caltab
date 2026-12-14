@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { address, getBase64EncodedWireTransaction } from "@solana/kit";
 import { buildTransaction, type Row } from "../src/order.ts";
 import { AMM, CURVE } from "../src/pump.ts";
-import { resolveCoin } from "../src/pump-read.ts";
+import { expected, resolveCoin } from "../src/pump-read.ts";
 import { patientRpc } from "../src/rpc.ts";
 
 const file = process.argv[2];
@@ -47,12 +47,18 @@ async function recentBuyer(where: (typeof WHERE)[keyof typeof WHERE], want: "cur
 const now = Math.floor(Date.now() / 1000);
 let failed = 0;
 for (const [name, where] of Object.entries(WHERE) as ["curve" | "amm", (typeof WHERE)["curve"]][]) {
-  const found = await recentBuyer(where, name);
+  // no active coin right now is not a failure of the builders: say so and move on
+  const found = await recentBuyer(where, name).catch((e: Error) => { console.log(name, `skipped: ${e.message}`); return null; });
+  if (!found) continue;
   const balance = (await rpc.getBalance(address(found.wallet)).send()).value;
   console.log(name, "coin", found.mint, "token program", found.coin.tokenProgram, "wallet holds (lamports)", balance.toString());
+  // a buy's ceiling is twice what the pool says 1,000 tokens cost now, so the program's own price check is what is tested
+  const cost = await expected(rpc, found.mint, "buy", 1_000_000_000n).catch(() => null);
+  const perToken = cost ? (cost.sol * 2n * 10n ** 9n) / 1000n : 1_000_000_000_000n;
+  const ceiling = `${perToken / 10n ** 18n}.${(perToken % 10n ** 18n).toString().padStart(18, "0")}`;
   for (const side of ["buy", "sell"] as const) {
     // a tiny order with a loose bound; a sell needs tokens the buyer holds, so it is the smallest whole amount
-    const row: Row = { id: "mainnetcheck", wallet: found.wallet, market: "COIN", side, units: side === "buy" ? "1000" : "1", limit: "0", limitSol: side === "buy" ? "0.000001" : "0.000000000001", notBefore: now - 30, notAfter: now + 600, reduceOnly: false };
+    const row: Row = { id: "mainnetcheck", wallet: found.wallet, market: "COIN", side, units: side === "buy" ? "1000" : "1", limit: "0", limitSol: side === "buy" ? ceiling : "0.000000000001", notBefore: now - 30, notAfter: now + 600, reduceOnly: false };
     const { value } = await rpc.getLatestBlockhash().send();
     const tx = await buildTransaction(row, { ...venue, markets: [found.coin] }, value);
     const sim = await rpc.simulateTransaction(getBase64EncodedWireTransaction(tx as never), { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" }).send();

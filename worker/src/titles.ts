@@ -3,7 +3,7 @@
 import { LAYOUT as L } from "../template/template.ts";
 import { annotated, words, type Calendar, type Written } from "./calendar.ts";
 import type { Sheets, Write } from "./google.ts";
-import { parseIntent, understand, SWAP_NOTE, type Parsed } from "./intent.ts";
+import { feePct, parseIntent, understand, SWAP_NOTE, type Parsed } from "./intent.ts";
 import { intentId, orderRow } from "./intents.ts";
 import type { Relay } from "./orders.ts";
 import { testnetPositions } from "./recurring.ts";
@@ -63,7 +63,9 @@ export async function titles(s: Sheets, relay: Relay, cal: Calendar, wallet: str
         lines![free] = row;
         repeats[lineId] = e.id;
         writes.push([`Recurring!A${free + 2}:L${free + 2}`, [row]]);
-        answer("REPEATS", got.says);
+        // a coin's limit has the pump.fun fee on top of the room asked for: the sentence says so
+        const fee = feePct(state.markets[String(got.line[0])] ?? {});
+        answer("REPEATS", fee ? `${got.says.replace(" Every occurrence", ` The limit also includes pump.fun's ${fee}% fee. Every occurrence`)}` : got.says);
       }
       continue;
     }

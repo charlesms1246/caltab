@@ -79,3 +79,22 @@ test("the receipt (audit) of a filled pump row matches the transaction that land
     server.close();
   }
 });
+
+test("a pump row never calls Phoenix; a Phoenix row still does", async () => {
+  const asked: string[] = [];
+  const server = relay(token, async (path: string) => { asked.push(path); return { markets: [{ symbol: "SOL", mark_price: 58.75 }] }; }, { testVenue: phoenix, pump, blockhash: async () => life }).listen(0);
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const auth = { authorization: `Bearer ${token}` };
+  try {
+    const now = Date.now();
+    const row = { wallet, side: "buy", units: 1, notBefore: now + 60_000, notAfter: now + 660_000, mode: "sign", reduceOnly: false };
+    const coin = await fetch(`${base}/v1/rows/0123456789ab`, { method: "PUT", headers: auth, body: JSON.stringify({ ...row, market: "DEMO", units: 1000, limitPrice: 4.205e-7 }) });
+    assert.equal(coin.status, 200);
+    assert.deepEqual(asked, [], "a coin row asked Phoenix something");
+    const perp = await fetch(`${base}/v1/rows/0123456789ac`, { method: "PUT", headers: auth, body: JSON.stringify({ ...row, market: "SOL", units: 0.1, limitPrice: 58.75 }) });
+    assert.equal(perp.status, 200);
+    assert.ok(asked.some((p) => p.includes("stats")), "a Phoenix row did not read its stats");
+  } finally {
+    server.close();
+  }
+});
