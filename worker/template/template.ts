@@ -43,7 +43,7 @@ export const LAYOUT = {
 export const GRID = { rowCount: 1000, columnCount: 50 };
 
 /** Raise this to have sheets set up again: new tabs and styling are applied, typed cells stay. */
-export const VERSION = 18;
+export const VERSION = 19;
 
 export const TABS = ["Settings", "Orders", "Audit", "_caltab", "Recurring", "Intents", "Watches", "Alerts"];
 

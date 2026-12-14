@@ -2,6 +2,7 @@
 // it, the private sign link in the body. No attendees, and nothing is ever read back from them.
 import { createHash } from "node:crypto";
 import { api, ApiError } from "./google.ts";
+import { decimal } from "./decimal.ts";
 
 export type Action = { id: string; status: string; link: string; receipt?: string; order?: { side: string; units: number; market: string; limitPrice: number }; notBefore: number; notAfter: number };
 
@@ -135,7 +136,7 @@ const eventId = (id: string) => `ca1${id}`;
 const eventFor = (a: Action, hide = false) => ({
   id: eventId(a.id),
   status: "confirmed",
-  summary: a.order && !hide ? `${a.order.side === "buy" ? "Buy" : "Sell"} ${a.order.units} ${a.order.market} at ${a.order.limitPrice} or better` : `Caltab order ${a.id.slice(0, 4)}`,
+  summary: a.order && !hide ? `${a.order.side === "buy" ? "Buy" : "Sell"} ${a.order.units} ${a.order.market} at ${decimal(a.order.limitPrice)} or better` : `Caltab order ${a.id.slice(0, 4)}`,
   location: subtitle(a.status),
   // links only: the explorer page of the run is added once there is one (it shows the trade)
   description: a.receipt && !hide ? `${a.link}\n${a.receipt}` : a.link,

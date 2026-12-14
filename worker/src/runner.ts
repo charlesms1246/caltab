@@ -13,6 +13,7 @@ import { follow } from "./follow.ts";
 import { MemoryRejected, type Answer, type AuditLine, type OrderView, type Published, type RecurringLine, type Settings, type Surface, type WatchSpec } from "./surface.ts";
 import { repeating } from "./titles.ts";
 import { CONDITIONS, holds, reading } from "./watches.ts";
+import { decimal } from "./decimal.ts";
 
 const body = (wallet: string, o: Order, ordersOn: "devnet" | "mainnet" = "devnet"): OrderBody => ({
   wallet, market: o.market, side: o.side, units: o.units, limitPrice: o.limit, notBefore: o.from, notAfter: o.to, mode: "sign", reduceOnly: o.reduceOnly, maxUnits: o.units,
@@ -23,7 +24,7 @@ const body = (wallet: string, o: Order, ordersOn: "devnet" | "mainnet" = "devnet
 const fields = (state: any): OrderBody | null => (typeof state?.notBefore === "number" && state.market ? state : null);
 
 const describe = (b: OrderBody) =>
-  `${b.side === "buy" ? "Buy" : "Sell"} ${b.units} ${b.market}, ${b.side === "buy" ? "at most" : "at least"} ${b.limitPrice}, ${new Date(b.notBefore).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  `${b.side === "buy" ? "Buy" : "Sell"} ${b.units} ${b.market}, ${b.side === "buy" ? "at most" : "at least"} ${decimal(b.limitPrice)}, ${new Date(b.notBefore).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 const TERMS = ["market", "side", "units", "limitPrice", "notBefore", "notAfter", "reduceOnly"] as const;
 

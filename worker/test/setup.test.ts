@@ -135,3 +135,15 @@ test("the template speaks of coins: a coin example, one way to sign, no predicti
   assert.deepEqual(CONDITIONS, ["price_above", "price_below", "time"]);
   assert.match(String(head("Watches!A1:M1")[2]), /^condition \(price_above\/below, time\)$/);
 });
+
+test("price columns show a coin's tiny price, not 0.00", async () => {
+  const w = sheet();
+  await setup(w.m.sheets);
+  const requests: any[] = w.batches.flat();
+  const orders = w.sheets.find((x) => x.properties.title === "Orders")!.properties.sheetId;
+  const pattern = (column: number) =>
+    requests.find((r) => r.repeatCell?.range.sheetId === orders && r.repeatCell.range.startColumnIndex === column && r.repeatCell.cell.userEnteredFormat?.numberFormat)?.repeatCell.cell.userEnteredFormat.numberFormat.pattern;
+  // limit (E), fill price (N), fee (P)
+  for (const column of [4, 13, 15]) assert.equal(pattern(column), "#,##0.00########");
+  assert.equal(2.328e-7.toFixed(8), "0.00000023");
+});

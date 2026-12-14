@@ -6,6 +6,7 @@ import { LAYOUT as L } from "../template/template.ts";
 import type { Calendar } from "./calendar.ts";
 import type { ApiError, Cell, Sheets, Write } from "./google.ts";
 import { safeLink, type Relay } from "./orders.ts";
+import { decimal } from "./decimal.ts";
 
 // the conditions a coin has: its price, and a time. Funding, liquidation and prediction markets belong to other venues.
 export const CONDITIONS = ["price_above", "price_below", "time"];
@@ -135,7 +136,7 @@ export async function watches(s: Sheets, relay: Relay, cal: Calendar | null, sta
           let got: any = {};
           try {
             got = await relay(`/v1/watches/${w.id}/fired`, "POST", { at: now, value });
-            const what = `${w.condition} ${w.condition === "time" ? new Date(w.value).toISOString() : w.value} ${w.market}: now ${w.condition === "time" ? new Date(value).toISOString() : value}${w.note ? ` (${w.note})` : ""}`;
+            const what = `${w.condition} ${w.condition === "time" ? new Date(w.value).toISOString() : decimal(w.value)} ${w.market}: now ${w.condition === "time" ? new Date(value).toISOString() : decimal(value)}${w.note ? ` (${w.note})` : ""}`;
             fired.push([serial(now), w.id, what, got.rowId ?? "", got.draftError ?? ""]);
             // the event says only that something fired; the details stay in the sheet
             await cal?.alert?.(`${w.id}${Math.floor(now / 60_000)}`, now, safeLink(sheetUrl));

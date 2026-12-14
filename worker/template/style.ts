@@ -40,9 +40,11 @@ const NOTES: Record<string, string> = {
   Audit: "Filled orders re-read from the chain through the relay.",
 };
 
-type Format = "usd" | "pct" | "rate" | "units" | "time" | "clock" | "int";
+type Format = "usd" | "price" | "pct" | "rate" | "units" | "time" | "clock" | "int";
 const PATTERN: Record<Format, { type: string; pattern: string }> = {
   usd: { type: "NUMBER", pattern: "#,##0.00" },
+  // a coin can cost 0.0000002 SOL: two decimals at least, then as many as the number needs
+  price: { type: "NUMBER", pattern: "#,##0.00########" },
   pct: { type: "NUMBER", pattern: "0.00" },
   // hourly funding is around a thousandth of a percent
   rate: { type: "NUMBER", pattern: "0.00000" },
@@ -73,7 +75,7 @@ const TABS: Record<string, Tab> = {
   Settings: { group: "settings", header: [], widths: [330, 420, 260] },
   Orders: { group: "orders",
     header: [0], frozen: [1, 2], widths: [100, 70, 60, 80, 80, 130, 130, 90, 70, 70, 110, 240, 220, 80, 70, 50, 220, 130, 90, 120, 90],
-    formats: [["D", "units"], ["E", "usd"], ["F:G", "time"], ["J", "units"], ["N", "usd"], ["O", "units"], ["P", "usd"], ["R", "time"], ["S", "pct"]],
+    formats: [["D", "units"], ["E", "price"], ["F:G", "time"], ["J", "units"], ["N", "price"], ["O", "units"], ["P", "price"], ["R", "time"], ["S", "pct"]],
     lists: [["C", SIDE], ["H", ORDER_MODE], ["U", ["yes"]]], checks: [["I", 100]], written: ["A", "K:T"],
   },
   Intents: { group: "orders", header: [0], frozen: [1, 0], widths: [420, 520, 130, 70, 110], checks: [["D", 50]], written: ["B:C", "E"] },
@@ -87,7 +89,7 @@ const TABS: Record<string, Tab> = {
     lists: [["C", ["price_above", "price_below", "time"]]], checks: [["G", 50]], written: ["A", "I:M"],
   },
   Alerts: { group: "watch", header: [0], frozen: [1, 0], widths: [130, 100, 420, 130, 220], formats: [["A", "time"]], written: ["A:E"] },
-  Audit: { group: "audit", header: [1], frozen: [2, 1], widths: [110, 160, 70, 60, 80, 80, 360, 180], formats: [["E", "units", 2], ["F", "usd", 2]], written: ["A:H"] },
+  Audit: { group: "audit", header: [1], frozen: [2, 1], widths: [110, 160, 70, 60, 80, 80, 360, 180], formats: [["E", "units", 2], ["F", "price", 2]], written: ["A:H"] },
 };
 
 const column = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;

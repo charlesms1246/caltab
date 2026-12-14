@@ -2,6 +2,7 @@
 // Nothing is ordered and nothing signed: the event says what to write to copy the trade.
 import type { Calendar } from "./calendar.ts";
 import { publicGet } from "./public-get.ts";
+import { decimal } from "./decimal.ts";
 
 /** A fill older than this is not worth proposing. */
 const FRESH_MS = 3_600_000;
@@ -44,7 +45,7 @@ export async function follow(cal: Calendar, typed: string, now: number, request:
   }
   const fills = listed.filter(fill).filter((f) => f.time > now - FRESH_MS && f.time <= now + 60_000).slice(0, 5);
   for (const f of fills) {
-    const trade = `${f.side === "buy" ? "Buy" : "Sell"} ${f.units} ${f.market} at ${f.price}`;
+    const trade = `${f.side === "buy" ? "Buy" : "Sell"} ${f.units} ${f.market} at ${decimal(f.price)}`;
     await cal.propose!(
       `${url}\n${f.id}`,
       now,

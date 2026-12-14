@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { querier, type Call } from "./notion.ts";
 import { MemoryRejected, ownerMark, type Answer, type Intent, type Prefs, type Published, type RecurringLine, type Surface, type WatchSpec } from "./surface.ts";
+import { decimal } from "./decimal.ts";
 
 const text = (content: string) => (content ? [{ text: { content: content.slice(0, 2000) } }] : []);
 const title = (v: string) => ({ title: text(v) });
@@ -377,7 +378,7 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
         const at = shown.filter((page) => str(page.properties["Row id"]) === o.id);
         const result = { "Sign link": url(o.link), "Tx URL": url(o.tx), Status: rich(o.status) };
         if (!at.length) {
-          const sentence = `${o.side === "buy" ? "Buy" : "Sell"} ${o.units} ${o.market} at ${o.limit}`;
+          const sentence = `${o.side === "buy" ? "Buy" : "Sell"} ${o.units} ${o.market} at ${decimal(o.limit)}`;
           await make(ORDERS, { Intent: title(sentence), When: date(o.from, o.to), "Row id": rich(o.id), ...result });
         }
         for (const page of at) if (page.created_by?.id === (await bot()) || (await mine(page))) await answerPage(page, { ...result });
