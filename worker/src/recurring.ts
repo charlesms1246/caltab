@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { LAYOUT as L } from "../template/template.ts";
 import type { Cell, Sheets, Write } from "./google.ts";
 import type { Relay } from "./orders.ts";
+import { exact, feePct } from "./intent.ts";
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
@@ -72,9 +73,9 @@ export function sizeOrder(action: string, amount: number, position: number, lot:
 }
 
 /** A past-the-mark limit on the tick, rounded back toward the mark so it stays inside the band. */
-export function limitPast(side: string, mark: number, pct: number, tick: number) {
+export function limitPast(side: string, mark: number, pct: number, tick: number, fee = 0) {
   const buy = side === "buy";
-  return Number(((buy ? Math.floor : Math.ceil)((mark * (1 + ((buy ? 1 : -1) * pct) / 100)) / tick) * tick).toFixed(8));
+  return exact((buy ? Math.floor : Math.ceil)((mark * (1 + ((buy ? 1 : -1) * (pct + fee)) / 100)) / tick) * tick);
 }
 
 /** Orders go to testnet, so they are sized from testnet positions, whatever the sheet shows. */
@@ -176,7 +177,7 @@ export async function recurring(s: Sheets, relay: Relay, wallet: string, network
       }
       const slot = rows.findIndex((o) => !o[1]);
       if (slot < 0) throw new Error("Orders tab is full");
-      const limit = limitPast(order.side, m.mark, l.limitPct, m.tickSizeUsd);
+      const limit = limitPast(order.side, m.mark, l.limitPct, m.tickSizeUsd, feePct(m));
       const added: Cell[] = [
         next, l.market, order.side, order.units, limit, serial(when), serial(when + l.window * MINUTE),
         l.mode, l.action === "reduce", l.cap as Cell,

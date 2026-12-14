@@ -6,7 +6,7 @@ import { annotated, mirror, words, type Calendar, type Written } from "./calenda
 import type { ApiError } from "./google.ts";
 import { model, run } from "./engine.ts";
 import { key } from "./formula.ts";
-import { parseIntent, understand, type Hedge, type Order, type Parsed } from "./intent.ts";
+import { feePct, parseIntent, understand, type Hedge, type Order, type Parsed } from "./intent.ts";
 import { intentId } from "./intents.ts";
 import { actionsFor, FINISHED, isLost, offer, relayRows, withdraw, type Known, type OrderBody, type Relay, type States, GUARDED, NO_GUARD } from "./orders-core.ts";
 import { limitPast, line, nextRun, occurrence, orderId, sizeOrder, testnetPositions } from "./recurring.ts";
@@ -242,7 +242,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
       const held = l.action === "reduce" || l.action === "target" ? await position(l.market) : 0;
       const order = sizeOrder(l.action, l.usd ? l.amount / m.mark : l.amount, held, m.lotSize);
       if (order && !states.has(id)) {
-        const limit = limitPast(order.side, m.mark, l.limitPct, m.tickSizeUsd);
+        const limit = limitPast(order.side, m.mark, l.limitPct, m.tickSizeUsd, feePct(m));
         const side = order.side as "buy" | "sell";
         const made = await offer(relay, states, {}, id, {
           wallet, market: l.market, side, units: order.units, limitPrice: limit, notBefore: at, notAfter: at + l.window * 60_000, mode: l.mode, reduceOnly: l.action === "reduce",

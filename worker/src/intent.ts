@@ -119,7 +119,14 @@ export function parseIntent(
 }
 
 export type Order = { side: "buy" | "sell"; market: string; units: number; limit: number; reduceOnly: boolean; from: number; to: number; readback: string };
-type Info = { mark: number | null; lotSize: number; tickSizeUsd: number };
+type Info = { mark: number | null; lotSize: number; tickSizeUsd: number; venue?: string; takerFee?: number };
+
+/** A pump.fun coin's limit is all-in, so the fee is added on top of the price room asked for. */
+export const feePct = (m: { venue?: string; takerFee?: number }) => (m.venue === "pump" ? (m.takerFee ?? 0) * 100 : 0);
+/** Coin prices can be 4e-7: keep significant figures, not a fixed count of decimals. */
+export const exact = (x: number) => Number(x.toPrecision(12));
+/** A price as people read it, never in e-notation. */
+export const shown = (x: number) => (x >= 0.01 ? String(exact(x)) : x.toFixed(Math.min(20, 3 - Math.floor(Math.log10(x)))));
 
 const BAND_PCT = 2;
 export const SWAP_NOTE = "This opens a perp position, not a spot swap: you receive no coins";
@@ -132,16 +139,17 @@ export function resolveIntent(p: Parsed, m: Info, position = 0): Order | { fix: 
   const side = p.side === "close" ? (position > 0 ? "sell" : "buy") : p.side;
   const buy = side === "buy";
 
+  const fee = feePct(m);
   let limit: number;
   if ("within" in p.price) {
     if (!(p.price.within >= 0 && p.price.within <= BAND_PCT)) return { fix: `"within" can be at most ${BAND_PCT}%` };
-    const raw = m.mark * (1 + ((buy ? 1 : -1) * p.price.within) / 100);
-    limit = Number(((buy ? Math.floor : Math.ceil)(raw / m.tickSizeUsd) * m.tickSizeUsd).toFixed(8));
+    const raw = m.mark * (1 + ((buy ? 1 : -1) * (p.price.within + fee)) / 100);
+    limit = exact((buy ? Math.floor : Math.ceil)(raw / m.tickSizeUsd) * m.tickSizeUsd);
   } else {
     if (p.price.bound && p.price.bound !== (buy ? "<=" : ">=")) return { fix: `a ${side} takes ${buy ? "<=" : ">="} a price` };
     limit = p.price.limit;
     // also catches a slipped digit
-    if (Math.abs(limit / m.mark - 1) * 100 > BAND_PCT) return { fix: `limit ${limit} is more than ${BAND_PCT}% from the mark ${m.mark}` };
+    if (Math.abs(limit / m.mark - 1) * 100 > BAND_PCT + fee) return { fix: `limit ${shown(limit)} is more than ${BAND_PCT + fee}% from the price ${shown(m.mark)}` };
   }
 
   const raw = "units" in p.size ? p.size.units : "usd" in p.size ? p.size.usd / m.mark : (Math.abs(position) * p.size.pct) / 100;
@@ -150,7 +158,7 @@ export function resolveIntent(p: Parsed, m: Info, position = 0): Order | { fix: 
   if ("units" in p.size && Math.abs(units - p.size.units) > 1e-9) return { fix: `${p.market} trades in steps of ${m.lotSize}` };
 
   const usd = (units * m.mark).toFixed(2);
-  const readback = `${buy ? "Buy" : "Sell"} ${units} ${p.market} (about $${usd}), ${buy ? "at most" : "at least"} ${limit}, ${when(p.from)} to ${when(p.to)} UTC${p.side === "close" ? ", reduce only" : ""}${p.assumed ? `. No price written: at market, within ${(p.price as { within: number }).within}% of the mark` : ""}${p.swap ? `. ${SWAP_NOTE}` : ""}`;
+  const readback = `${buy ? "Buy" : "Sell"} ${units} ${p.market} (about $${usd}), ${buy ? "at most" : "at least"} ${shown(limit)}${fee ? " each, fee included" : ""}, ${when(p.from)} to ${when(p.to)} UTC${p.side === "close" ? ", reduce only" : ""}${p.assumed ? `. No price written: at market, within ${(p.price as { within: number }).within}% of the mark` : ""}${p.swap ? `. ${SWAP_NOTE}` : ""}`;
   return { side, market: p.market, units, limit, reduceOnly: p.side === "close", from: p.from, to: p.to, readback };
 }
 
