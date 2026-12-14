@@ -15,7 +15,9 @@ export const usd = (n: number | null | undefined, digits = 2) => (n === null || 
 export const signed = (n: number | null | undefined) => (n === null || n === undefined ? "–" : `${n < 0 ? "−" : "+"}${usd(Math.abs(n))}`);
 export const tone = (n: number | null | undefined) => (!n ? "" : n > 0 ? "text-green" : "text-destructive");
 export const clock = (ms: number) => new Date(ms).toISOString().slice(5, 16).replace("T", " ");
-export const words = (r: Row) => `${r.side === "buy" ? "Buy" : "Sell"} ${r.units} ${r.market} at ${r.limitPrice}`;
+/** A price as people read it: never in e-notation, four significant figures below a cent. */
+export const price = (n: number) => (n >= 0.01 ? `$${Number(n.toPrecision(6))}` : `$${n.toFixed(Math.min(20, 3 - Math.floor(Math.log10(n))))}`);
+export const words = (r: Row) => `${r.side === "buy" ? "Buy" : "Sell"} ${r.units.toLocaleString("en-US")} ${r.market.length > 16 ? `${r.market.slice(0, 4)}…${r.market.slice(-4)}` : r.market}, ${r.side === "buy" ? "at most" : "at least"} ${price(r.limitPrice)} each`;
 export const orderLink = (r: Row) => (r.link ? <a href={r.link} className={link}>{words(r)}</a> : words(r));
 /** A pump.fun fill is in SOL; anything else in dollars. */
 export const fillPrice = (r: Pick<Row, "fill">, what: "price" | "fee" = "price") =>
