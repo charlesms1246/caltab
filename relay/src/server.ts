@@ -824,7 +824,9 @@ export function relay(
         res.setHeader("x-frame-options", "DENY");
         // a pump.fun coin gets plain words: what you give, what you get (about), the worst case, the fee, the expiry
         const est = coin && rpc ? await expected(rpc, view.mint, row.side, scale(row.units, 6)!).catch(() => null) : null;
-        return reply(200, "text/html; charset=utf-8", await page(row, view, problems, link, closed, signUrl, coin ? pumpLines(view, est) : null));
+        // advice before a buy only; if the check fails the order can still be signed
+        const advice = coin && row.side === "buy" ? await tokenCheck(view.mint, "devnet").catch(() => "failed" as const) : null;
+        return reply(200, "text/html; charset=utf-8", await page(row, view, problems, link, closed, signUrl, coin ? pumpLines(view, est) : null, advice));
       }
       const given = sha(req.headers.authorization ?? "");
       const is = (want: Buffer | null) => want !== null && timingSafeEqual(given, want);

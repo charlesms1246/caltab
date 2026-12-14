@@ -148,3 +148,21 @@ test("the market list: a coin in the markets shape, ticks at about 4 figures, no
   assert.equal(tickFor(3.8e-7), 1e-10);
   assert.equal(tickFor(150), 0.1);
 });
+
+test("buy advice sits above the order table, in words as well as colour, and never blocks", async () => {
+  const { page } = await import("../src/review.ts");
+  const { describePump, pumpLines } = await import("../src/pump-review.ts");
+  const view = await describePump(await buildTransaction(row, venue, lifetime), venue);
+  const show = (advice: any) => page(row, view as never, [], "solana:x", "", null, pumpLines(view, null), advice);
+  const known = await show({ known: true, name: "N", symbol: "S", attribution: "Data by CoinGecko", points: [{ ok: true, say: "Nobody can freeze your coins" }, { ok: false, say: "Its creator still holds 40%" }, { ok: null, say: "We don't know who can create more" }] });
+  assert.ok(known.indexOf("Before you buy") < known.indexOf("<table"));
+  assert.match(known, /<li class="fine"><strong>Fine:<\/strong> Nobody can freeze/);
+  assert.match(known, /<li class="warn"><strong>Warning:<\/strong> Its creator still holds 40%/);
+  assert.match(known, /<li class="unknown"><strong>Not known:<\/strong>/);
+  assert.match(known, /<a href="https:\/\/www.coingecko.com">Data by CoinGecko<\/a>/);
+  assert.match(await show({ known: false, say: "CoinGecko doesn't know this token, so we can't vouch for it." }), /<p>CoinGecko doesn&#39;t know this token[^<]*<\/p>/);
+  const failed = await show("failed");
+  assert.match(failed, /couldn't check this token right now. You can still sign./);
+  assert.match(failed, /href="solana:x"/); // the wallet link is still there
+  assert.doesNotMatch(await show(null), /Before you buy/);
+});

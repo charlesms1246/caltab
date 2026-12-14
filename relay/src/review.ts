@@ -2,6 +2,7 @@
 // Any difference means no wallet link.
 import QRCode from "qrcode";
 import type { View } from "./decode.ts";
+import type { Check } from "./check.ts";
 import type { Row } from "./order.ts";
 
 export { describe, differences } from "./decode.ts";
@@ -11,7 +12,7 @@ body{font:16px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;background:#fff;colo
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.4rem .5rem;border-bottom:1px solid #e5e5e5;overflow-wrap:anywhere;vertical-align:top}th{overflow-wrap:normal}table{table-layout:fixed}tr>:first-child{width:6rem}
 a.go{display:block;text-align:center;background:#0a0a0a;color:#fff;padding:.8rem;border-radius:.5rem;text-decoration:none;margin:1rem 0}
 .bad{border:2px solid #b91c1c;color:#b91c1c;padding:1rem;border-radius:.5rem}svg{display:block;width:14rem;margin:auto}
-button{display:block;width:100%;font:inherit;background:#0a0a0a;color:#fff;padding:.8rem;border:0;border-radius:.5rem;margin:1rem 0}button:disabled{opacity:.35}`;
+button{display:block;width:100%;font:inherit;background:#0a0a0a;color:#fff;padding:.8rem;border:0;border-radius:.5rem;margin:1rem 0}button:disabled{opacity:.35}.fine{color:#15803d}.warn{color:#b91c1c}.unknown{color:#525252}`;
 
 const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const utc = (s: number) => new Date(s * 1000).toISOString().replace("T", " ").replace(".000Z", " UTC");
@@ -27,7 +28,7 @@ const signLinks = (signUrl: string) => {
 <a class="go" href="${esc(signUrl)}">Use a wallet in this browser</a>`;
 };
 
-export async function page(row: Row & { mode?: string }, view: View | null, problems: string[], walletUrl: string | null, note: string, signUrl: string | null = null, plain: [string, string][] | null = null) {
+export async function page(row: Row & { mode?: string }, view: View | null, problems: string[], walletUrl: string | null, note: string, signUrl: string | null = null, plain: [string, string][] | null = null, advice: Check | "failed" | null = null) {
   const lines: [string, unknown, unknown][] = [
     ["Market", row.market, view?.market],
     ["Side", row.side, view?.side],
@@ -42,12 +43,20 @@ export async function page(row: Row & { mode?: string }, view: View | null, prob
     lines.push(["Price guard (Pyth)", row.pyth ? "runs only while the price is within 2% of the limit" : "none", view?.pyth ? `${view.pyth.low.toFixed(4)} to ${view.pyth.high.toFixed(4)} USD` : "none"]);
   if (view?.builder) lines.push(["Builder fee goes to", "Caltab builder code", view.builder]);
   const wallet = walletUrl && !problems.length ? walletUrl : null;
+  // advice only: it never stops an order. Each point says its verdict in words as well as colour.
+  const verdict = (ok: boolean | null) => (ok === true ? ["fine", "Fine"] : ok === false ? ["warn", "Warning"] : ["unknown", "Not known"]);
+  const before = advice
+    ? `<h2>Before you buy</h2>
+${advice === "failed" ? "<p>We couldn't check this token right now. You can still sign.</p>" : advice.known ? `<ul>${advice.points.map((p) => `<li class="${verdict(p.ok)[0]}"><strong>${verdict(p.ok)[1]}:</strong> ${esc(p.say)}</li>`).join("")}</ul>` : `<p>${esc(advice.say)}</p>`}
+<p><a href="https://www.coingecko.com">Data by CoinGecko</a></p>`
+    : "";
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Caltab order ${esc(row.id)}</title>
 <style>
 ${STYLE}
 </style>
 <h1>Order ${esc(row.id)}</h1><p>Testnet</p>
+${before}
 ${problems.length ? `<p class="bad" role="alert">Do not sign. This transaction differs from the row: ${esc(problems.join(", "))}.</p>` : ""}
 <table>${plain ? `<tbody>
 ${plain.map(([k, a]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(a)}</td></tr>`).join("\n")}` : `<thead><tr><th scope="col"></th><th scope="col">Your row</th><th scope="col">Transaction</th></tr></thead><tbody>
