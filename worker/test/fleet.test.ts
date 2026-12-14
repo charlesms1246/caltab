@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, publicEncrypt, constants } from "node:crypto";
 import { test } from "node:test";
-import { share } from "../src/share.ts";
 import { intentId } from "../src/intents.ts";
 import { fleet, kept, openBox, shown, type Connection, type Deps } from "../src/fleet.ts";
 import { ApiError, type Sheets } from "../src/google.ts";
@@ -176,7 +175,6 @@ test("nothing a hosted refresh logs or reports carries what a cell said", async 
   const leak = new ApiError(400, "google 400: Invalid value at 'data': \"my salary is 9000\"");
   const w = world([conn("a", "t")], { runSheet: async () => Promise.reject(leak) });
   await w.run();
-  await share(async () => Promise.reject(leak), "sheet", 0, false, []);
   assert.doesNotMatch(logged.join("\n") + JSON.stringify([...w.status.values()]), /salary/);
-  assert.ok(logged.length >= 2);
+  assert.ok(logged.length >= 1);
 });

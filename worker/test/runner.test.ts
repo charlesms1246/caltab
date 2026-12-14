@@ -17,7 +17,6 @@ function world() {
   const relay: Relay = async (path, method = "GET", body: any) => {
     if (path.startsWith("/v1/state")) return { asOf: now, markets: { SOL: { mark: 58.8, index: 58.8, lotSize: 0.01, tickSizeUsd: 0.01, fundingRatePct: 0.001, nextFundingTime: now } }, account: { positions: [] } };
     if (path.startsWith("/v1/book/")) return book;
-    if (path.startsWith("/v1/hedges/")) return { stored: 0 };
     if (path === "/v1/rows") return { rows: [...rows.values()] };
     if (path === "/v1/watches") return { watches: [...watches.values()] };
     if (path.startsWith("/v1/watches/")) {
@@ -39,8 +38,6 @@ function world() {
     ["p2", { id: "p2", words: "buy 0.5 SOL at 590", create: true }],
   ]);
   const answers = new Map<string, Answer>();
-  const placements = new Set(["SOL price"]);
-  const notes: string[] = [];
   let shown!: Published;
   let memory = "";
   const lines: any[] = [];
@@ -52,17 +49,11 @@ function world() {
   const surface: Surface = {
     name: "notion",
     settings: async () => ({ wallets: [wallet], positions: "testnet" }),
-    model: async () => [
-      { name: "SOL price", role: "driver", value: 58.8, kind: "continuous", bump: 1, market: "SOL" },
-      { name: "treasury", role: "target", formula: "2 * [SOL price]" },
-    ],
     intents: async () => [...intents.values()].map((i) => ({ ...i })),
     answer: async (id, a) => {
       answers.set(id, a);
       if (a.rowId) Object.assign(intents.get(id)!, { rowId: a.rowId, create: false }), pages.add(a.rowId);
     },
-    placements: async () => [...placements],
-    clearPlacement: async (driver, note) => void (placements.delete(driver), notes.push(note)),
     publish: async (p) => void ((shown = p), p.orders.forEach((o) => pages.add(o.id))),
     lines: async () => structuredClone(lines),
     watches: async () => structuredClone(watching),
@@ -73,21 +64,18 @@ function world() {
   };
   const events = new Map<string, any>();
   const cal = { list: async () => [...events.values()], put: async (e: any) => void events.set(e.id, e), remove: async (id: string) => events.delete(id) } as unknown as Calendar;
-  return { relay, surface, cal, rows, puts, intents, answers, notes, events, pages, lines, watching, told, watches, shown: () => shown };
+  return { relay, surface, cal, rows, puts, intents, answers, events, pages, lines, watching, told, watches, shown: () => shown };
 }
 
-test("from words and a model to pending orders on the relay, with no spreadsheet", async () => {
+test("from words to pending orders on the relay, with no spreadsheet", async () => {
   const w = world();
   await runSurface(w.surface, w.relay, w.cal, now);
   await runSurface(w.surface, w.relay, w.cal, now + 60_000);
-  assert.equal(w.puts.length, 2, "one from the intent, one from the placed hedge");
+  assert.equal(w.puts.length, 1);
   assert.equal(w.answers.get("p1")!.status, "pending");
   assert.match(w.answers.get("p2")!.readback, /^\[NEEDS FIX\] limit 590/);
-  assert.match(w.notes[0], /^Hedge sol price: Sell 2 SOL/);
-  const { orders, hedges } = w.shown();
-  assert.deepEqual(orders.map((o) => [o.side, o.units, o.status]).sort(), [["buy", 0.5, "pending"], ["sell", 2, "pending"]]);
-  assert.deepEqual([hedges[0].units, hedges[0].status], [-2, "ok"]);
-  assert.equal(w.events.size, 2);
+  assert.deepEqual(w.shown().orders.map((o) => [o.side, o.units, o.status]), [["buy", 0.5, "pending"]]);
+  assert.equal(w.events.size, 1);
 
   const id = w.answers.get("p1")!.rowId!;
   Object.assign(w.rows.get(id), { status: "filled", fill: { price: 58.8 } });
@@ -118,22 +106,20 @@ test("a removed page withdraws its unsigned order, and only that", async () => {
   w.pages.delete(id);
   await runSurface(w.surface, w.relay, w.cal, now + 1000);
   assert.equal(w.rows.has(id), false);
-  assert.equal(w.rows.size, 1);
+  assert.equal(w.rows.size, 0);
 });
 
-test("untrusted settings draft nothing and say why; computed model values are published", async () => {
+test("untrusted settings draft nothing and say why", async () => {
   const w = world();
   w.surface.settings = async () => Promise.reject(new Error("a setting was last edited by someone else"));
   await runSurface(w.surface, w.relay, w.cal, now);
   assert.deepEqual(w.puts, []);
   assert.match(w.shown().status, /someone else/);
-  assert.deepEqual(w.shown().model, [{ name: "SOL price", value: 58.8 }, { name: "treasury", value: 117.6 }]);
 });
 
 test("the owner's event title becomes one order on that event; deleting it withdraws it", async () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   const at = (min: number) => ({ dateTime: new Date(now + min * 60_000).toISOString() });
   const written = new Map<string, any>([["e1", { id: "e1", summary: "Sell 2 SOL", start: at(60), end: at(90) }]]);
   Object.assign(w.cal, {
@@ -174,7 +160,6 @@ test("memory that cannot be trusted withdraws nothing, is reported once and repl
 test("the events remembered do not grow with finished orders, and none gets a second event", async () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   const at = (min: number) => ({ dateTime: new Date(now + min * 60_000).toISOString() });
   const written = new Map<string, any>([["e1", { id: "e1", summary: "Sell 2 SOL", start: at(60), end: at(90) }]]);
   Object.assign(w.cal, { written: async () => [...written.values()], exists: async (id: string) => written.has(id), change: async (id: string, body: any) => void Object.assign(written.get(id), body) });
@@ -190,16 +175,14 @@ test("the events remembered do not grow with finished orders, and none gets a se
 
 test("what could not be read this time is not published as empty", async () => {
   const w = world();
-  w.surface.model = async () => Promise.reject(new Error("notion 502"));
   w.surface.settings = async () => Promise.reject(new Error("notion 502"));
   await runSurface(w.surface, w.relay, w.cal, now);
-  assert.deepEqual([w.shown().hedges, w.shown().positions], [null, null]);
+  assert.equal(w.shown().positions, null);
 });
 
 test("a recurring line and a repeating event each make one order per period", async () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   w.lines.push({ id: "L1", market: "SOL", action: "buy", amount: "$10", every: "daily", time: "10:30", window: 30, before: 60, limitPct: 1, mode: "sign", on: true });
   const event = { id: "r1", summary: "Swap 10 USDC to SOL", start: { dateTime: "2026-12-08T10:40:00Z" }, end: { dateTime: "2026-12-08T11:40:00Z" }, recurrence: ["RRULE:FREQ=DAILY"] };
   const written = new Map<string, any>([["r1", event]]);
@@ -217,7 +200,6 @@ test("a recurring line and a repeating event each make one order per period", as
 test("watches are kept on the relay, fire once on becoming true, and go with their page", async () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   const alerts: string[] = [];
   Object.assign(w.cal, { alert: async (key: string) => void alerts.push(key) });
   w.watching.push({ id: "W1", market: "SOL", condition: "price_below", value: 60, cooldownMinutes: 5, paused: false });
@@ -234,7 +216,6 @@ test("watches are kept on the relay, fire once on becoming true, and go with the
 test("a memory that could not be read fails the tick; a rejected one starts empty", async () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   w.lines.push({ id: "L1", market: "SOL", action: "buy", amount: 1, every: "daily", time: "10:30", window: 30, before: 60, limitPct: 1, mode: "sign", on: true });
   await runSurface(w.surface, w.relay, null, now);
   const saved = await w.surface.memory();
@@ -254,7 +235,6 @@ test("a memory that could not be read fails the tick; a rejected one starts empt
 test("without a calendar old periods are still forgotten; a bad amount is not counted as handled", async () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   w.lines.push({ id: "L1", market: "SOL", action: "target", amount: Number("abc"), every: "daily", time: "10:30", window: 30, before: 60, limitPct: 1, mode: "sign", on: true });
   await runSurface(w.surface, w.relay, null, now);
   assert.match(w.told.get("L1")!, /^\[NEEDS FIX\] amount/);
@@ -270,7 +250,6 @@ test("without a calendar old periods are still forgotten; a bad amount is not co
 test("clearing a note reaches the relay; a page someone else edited stops only itself", async () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   const spec = (id: string) => ({ id, market: "SOL", condition: "price_below", value: 60, cooldownMinutes: 5, paused: false, note: "mine" });
   w.watching.push(spec("W1"), spec("W2"));
   await runSurface(w.surface, w.relay, null, now);
@@ -289,7 +268,6 @@ test("a page is named and unticked before its order is offered, so a lost answer
   w.intents.set("p9", { id: "p9", words: "buy 0.5 SOL at market", create: true });
   const answer = w.surface.answer;
   const before: number[] = [];
-  w.surface.placements = async () => [];
   w.surface.answer = async (id, a) => {
     if (a.status !== "placing") throw new Error("notion 502");
     before.push(w.puts.length);
@@ -305,7 +283,6 @@ test("a page is named and unticked before its order is offered, so a lost answer
 test("editing an order's words updates the one waiting to be signed", async () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   const window = { from: now + 3_600_000, to: now + 7_200_000 };
   w.intents.set("p8", { id: "p8", words: "buy 0.5 SOL at 59", window, create: true });
   await runSurface(w.surface, w.relay, null, now);
@@ -322,7 +299,6 @@ test("editing an order's words updates the one waiting to be signed", async () =
 const one = () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   const answer = w.surface.answer;
   // as Notion does: the page keeps what it was told
   w.surface.answer = async (id, a) => {
@@ -390,7 +366,6 @@ test("moving the event of a signed order makes no second one", async () => {
 test("a guarded recurring line asks the relay for the guard", async () => {
   const w = world();
   w.intents.clear();
-  w.surface.placements = async () => [];
   const bodies: any[] = [];
   const relay: Relay = async (path, method, body) => (method === "PUT" && path.startsWith("/v1/rows/") && bodies.push(body), w.relay(path, method, body));
   w.lines.push({ id: "L", market: "SOL", action: "buy", amount: 0.1, every: "daily", time: "10:05", window: 30, before: 10, limitPct: 1, mode: "presigned", on: true, guard: true });

@@ -1,20 +1,16 @@
 // One tick for a surface with no spreadsheet behind it. The relay is the order book: orders are
 // put there from the owner's words, and everything shown is read back from it.
-import { policyLines } from "./policy.ts";
 import { verdict } from "./audit.ts";
 import { annotated, mirror, words, type Calendar, type Written } from "./calendar.ts";
 import type { ApiError } from "./google.ts";
-import { model, run } from "./engine.ts";
-import { key } from "./formula.ts";
-import { feePct, parseIntent, understand, type Hedge, type Order, type Parsed } from "./intent.ts";
+import { feePct, parseIntent, understand, type Order, type Parsed } from "./intent.ts";
 import { intentId } from "./intents.ts";
 import { withMints } from "./mints.ts";
 import { actionsFor, FINISHED, isLost, offer, relayRows, withdraw, type Known, type OrderBody, type Relay, type States, GUARDED, NO_GUARD } from "./orders-core.ts";
 import { limitPast, line, nextRun, occurrence, orderId, sizeOrder, testnetPositions } from "./recurring.ts";
-import { share } from "./share.ts";
 import { TAKEN, UNCHECKED } from "./calendar.ts";
 import { follow } from "./follow.ts";
-import { MemoryRejected, type Answer, type AuditLine, type ModelCell, type ModelValue, type OrderView, type Published, type RecurringLine, type Settings, type Surface, type WatchSpec } from "./surface.ts";
+import { MemoryRejected, type Answer, type AuditLine, type OrderView, type Published, type RecurringLine, type Settings, type Surface, type WatchSpec } from "./surface.ts";
 import { repeating } from "./titles.ts";
 import { CONDITIONS, holds, reading } from "./watches.ts";
 
@@ -94,21 +90,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   for (const w of wallets.length ? wallets.slice(0, 5) : [""]) accounts.push({ wallet: w, state: await relay(url(w)) });
   const state = accounts[0].state;
 
-  const read = await attempt<ModelCell[] | null>(() => surface.model(), null);
-  const cells = read ?? [];
-  const computed: ModelValue[] = [];
-  const hedges = await attempt(async () => {
-    const m = model(cells);
-    for (const c of cells) {
-      try {
-        computed.push({ name: c.name, value: m.value(c.name) });
-      } catch (e) {
-        computed.push({ name: c.name, value: null, error: (e as Error).message });
-      }
-    }
-    return run(cells, state.markets, (market) => relay(`/v1/book/${market}`));
-  }, []);
-  const world = { markets: state.markets, hedges: new Map<string, Hedge>(hedges.map((h) => [key(h.driver), h])) };
+  const world = { markets: state.markets };
   const position = testnetPositions(relay, wallet, network, state);
   const states = await relayRows(relay);
   const markets = Object.keys(state.markets);
@@ -283,19 +265,6 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   await attempt(() => runWatches(surface, relay, cal, state, accounts, memory, now, problems), undefined);
   if (settings?.follow) await attempt(() => (cal ? follow(cal, settings.follow!, now) : Promise.reject(new Error("following needs a calendar"))), undefined);
 
-  for (const driver of settings && here ? await surface.placements() : []) {
-    const from = Math.ceil((now + 5 * 60_000) / 60_000) * 60_000;
-    const order = await understand({ side: "hedge", market: key(driver), size: { pct: 100 }, price: { within: 1 }, from, to: from + 3_600_000 }, world, position);
-    if ("fix" in order) await surface.clearPlacement(driver, order.fix);
-    else if (!wallet) await surface.clearPlacement(driver, "set the wallet first");
-    else {
-      const id = intentId(surface.name, "hedge", key(driver), from);
-      await surface.clearPlacement(driver, order.readback, id);
-      const placed = await place(relay, states, id, wallet, order, surface.name);
-      await surface.clearPlacement(driver, placed.status === "pending" ? order.readback : placed.status, placed.rowId);
-    }
-  }
-
   const orders: OrderView[] = [];
   const audit: AuditLine[] = [];
   for (const [id, row] of states) {
@@ -315,7 +284,6 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   const published: Published = {
     asOf: state.asOf,
     status: problems.join("; "),
-    model: computed,
     markets: Object.entries<any>(state.markets).map(([symbol, m]) => ({ symbol, mark: m.mark, index: m.index, fundingRatePct: m.fundingRatePct, nextFundingTime: m.nextFundingTime })),
     positions: !settings ? null : accounts.flatMap(({ wallet: w, state: s }) =>
       (s.account?.positions ?? []).map((p: any) => ({
@@ -323,14 +291,10 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
         liquidationPrice: p.liquidationPrice > 0 ? p.liquidationPrice : null,
       })),
     ),
-    hedges: read ? hedges : null,
     orders,
     audit,
-    policy: await policyLines(relay).then((p) => p.lines, () => null),
   };
   await surface.publish(published);
-  // an unreadable model sends none, which also removes what was shared before
-  await share(relay, surface.name, state.asOf, settings?.shareValues === true, hedges);
   if (here) memory.pages = (await surface.orderPages()).filter((id) => states.get(id)?.status === "pending");
   // events are remembered only while it can still matter, so the memory does not grow for ever
   const old = (id: string) => FINISHED.includes(states.get(id)?.status) && !(fields(states.get(id))?.notAfter! >= now - 86_400_000);

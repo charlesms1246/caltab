@@ -2,7 +2,7 @@
 // The core computes everything; a surface only reads the owner's input and shows results.
 // Plain data only: no ranges, no spreadsheet types. Times are Unix milliseconds; null means
 // "no value", never zero. Every item has a stable id so a surface can update it in place:
-// market symbol; wallet + subaccount + market; model cell name; driver name; order id.
+// market symbol; wallet + subaccount + market; order id.
 //
 // State between ticks lives with the item it describes, not in the worker. For the owner check a
 // surface stores `ownerMark(...)` on the item: only the worker can make it, so nobody else who can
@@ -13,25 +13,8 @@ import { createHmac } from "node:crypto";
 export const ownerMark = (secret: string, itemId: string, words: string, window?: { from: number; to: number }) =>
   createHmac("sha256", secret).update(JSON.stringify(["caltab-owner", itemId, words, window?.from ?? null, window?.to ?? null])).digest("base64url");
 
-/** One named cell of the user's model. */
-export type ModelCell = {
-  /** letters, digits, _ and spaces; unique, compared without case */
-  name: string;
-  /** driver: bumped or flipped. line: computed. target: what the hedge protects. hedge: the hedge's own line. */
-  role: "driver" | "line" | "target" | "hedge";
-  /** a typed number; a cell has either this or a formula */
-  value?: number;
-  /** e.g. "revenue - 5000 * [SOL price]"; names with spaces go in [brackets] */
-  formula?: string;
-  /** drivers only: the Phoenix market to hedge with, or for a binary driver the YES price as text */
-  market?: string;
-  kind?: "binary" | "continuous";
-  /** continuous drivers: how far to move it each way */
-  bump?: number;
-};
-
 /** The hosted dashboard's settings, used where the document leaves its own empty. */
-export type Prefs = { positions: "testnet" | "mainnet"; shareModelValues: boolean };
+export type Prefs = { positions: "testnet" | "mainnet" };
 
 export type Settings = {
   /** settings left out because someone else last edited them, as the owner's words were not proved */
@@ -46,8 +29,6 @@ export type Settings = {
   follow?: string;
   /** calendar events then carry no size or price */
   privateCalendar?: boolean;
-  /** "Share model values with my AI": off unless the owner turns it on */
-  shareValues?: boolean;
 };
 
 /** Words the owner wrote. A surface returns only the owner's own, never anyone else's. */
@@ -78,22 +59,6 @@ export type PositionView = {
   liquidationPrice: number | null;
 };
 
-/** One driver's hedge. Numbers are null unless status is "ok". units: + buy, - sell. */
-export type HedgeResult = {
-  driver: string;
-  market: string;
-  swing: number | null;
-  units: number | null;
-  notional: number | null;
-  avgFill: number | null;
-  residual: number | null;
-  status: string;
-  kind?: "binary" | "continuous";
-  /** the driver's and target's values, sent on only if the owner shares them */
-  value?: number | null;
-  target?: { name: string; value: number | null };
-};
-
 export type OrderView = {
   id: string;
   market: string;
@@ -113,9 +78,6 @@ export type AuditLine = { id: string; verdict: string; tx: string; memo: string 
 
 /** What was understood from one intent, and the order made from it. */
 export type Answer = { readback: string; status: string; rowId?: string; link?: string; tx?: string };
-
-/** A model cell as computed: value null with the reason when it cannot be. */
-export type ModelValue = { name: string; value: number | null; error?: string };
 
 /** The stored memory is not ours to trust (changed, cut, or from before it was signed). */
 export class MemoryRejected extends Error {}
@@ -145,17 +107,13 @@ export type WatchSpec = { id: string; market: string; condition: string; value: 
 
 export type Published = {
   asOf: number;
-  /** empty when all is well; otherwise why this tick drafted nothing or computed no hedge */
+  /** empty when all is well; otherwise why this tick drafted nothing */
   status: string;
-  model: ModelValue[];
   markets: MarketView[];
-  /** positions and hedges are null when their input could not be read: leave what is shown */
+  /** null when the input could not be read: leave what is shown */
   positions: PositionView[] | null;
-  hedges: HedgeResult[] | null;
   orders: OrderView[];
   audit: AuditLine[];
-  /** null when the limits could not be read: blank the numbers shown */
-  policy?: import("./policy.ts").PolicyLine[] | null;
 };
 
 export interface Surface {
@@ -167,7 +125,6 @@ export interface Surface {
    * one that finds another's recent claim steps aside, after saying so on the surface. Without it: always.
    */
   lease?(now: number): Promise<boolean>;
-  model(): Promise<ModelCell[]>;
   /** Only the owner's words: the item was made by the owner, and written by the owner or unchanged since its mark. */
   intents(): Promise<Intent[]>;
   /**
@@ -176,10 +133,6 @@ export interface Surface {
    * repeat after a failure orders nothing twice. Never write to an item that failed the owner check.
    */
   answer(id: string, answer: Answer): Promise<void>;
-  /** drivers whose "place the hedge" the owner ticked */
-  placements(): Promise<string[]>;
-  /** clears that tick, saying what came of it; called after the order exists */
-  clearPlacement(driver: string, note: string, rowId?: string): Promise<void>;
   /** shows the results, writing only what changed */
   publish(state: Published): Promise<void>;
   /** ids of the orders that have an item here now, whoever made the item */

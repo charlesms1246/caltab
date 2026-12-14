@@ -73,7 +73,7 @@ function workspace() {
 
 const words = (s: string) => ({ title: [{ plain_text: s }] });
 const textOf = (p: any) => (p?.title ?? p?.rich_text ?? []).map((t: any) => t.plain_text ?? t.text.content).join("");
-const empty: Published = { asOf: 0, status: "", model: [], markets: [], positions: [], hedges: [], orders: [], audit: [] };
+const empty: Published = { asOf: 0, status: "", markets: [], positions: [], orders: [], audit: [] };
 
 async function start() {
   const w = workspace();
@@ -83,16 +83,16 @@ async function start() {
 
 test("setup makes the databases once and keeps the orders database it finds", async () => {
   const w = await start();
-  assert.deepEqual(w.databases.map((d) => d.title), ["Settings", "Model", "Markets", "Positions", "Hedges", "Policy", "Audit", "Recurring", "Watches", "Caltab orders"]);
+  assert.deepEqual(w.databases.map((d) => d.title), ["Settings", "Markets", "Positions", "Audit", "Recurring", "Watches", "Caltab orders"]);
   delete w.named("Caltab orders").properties.Mark;
   assert.deepEqual(await setupNotion(w.call, "page", SECRET), w.sources);
-  assert.equal(w.databases.length, 10);
+  assert.equal(w.databases.length, 7);
   assert.ok(w.named("Caltab orders").properties.Mark);
-  assert.equal(w.rows("Settings").length, 6);
+  assert.equal(w.rows("Settings").length, 5);
   assert.deepEqual(await w.surface.settings(), { wallets: [], positions: "testnet" });
 });
 
-test("settings and the model are read only as the owner left them", async () => {
+test("settings are read only as the owner left them", async () => {
   const w = await start();
   const wallet = w.rows("Settings")[0];
   w.edit(wallet, { Value: { rich_text: [{ plain_text: "W1, W2" }] } });
@@ -105,13 +105,6 @@ test("settings and the model are read only as the owner left them", async () => 
   // the integration being last editor is not enough without the matching mark
   w.edit(wallet, {}, "bot");
   assert.equal((await w.surface.settings()).skipped?.length, 1);
-
-  w.type("Model", { Name: words("price"), Value: { number: 60 }, Role: { select: { name: "driver" } }, Market: { rich_text: [{ plain_text: "SOL" }] }, Kind: { select: { name: "continuous" } }, Bump: { number: 1 } });
-  w.type("Model", { Name: words("revenue"), Formula: { rich_text: [{ plain_text: "100 * price" }] }, Role: { select: { name: "target" } } });
-  const extra = w.type("Model", { Name: words("fees"), Value: { number: 1 } });
-  assert.deepEqual((await w.surface.model()).map((c) => [c.name, c.role, c.value, c.formula]), [["price", "driver", 60, undefined], ["revenue", "target", undefined, "100 * price"], ["fees", "line", 1, undefined]]);
-  w.edit(extra, {}, "stranger");
-  await assert.rejects(w.surface.model(), /"fees"/);
 });
 
 test("only the owner's words are intents, and they stay the owner's after our answer", async () => {
@@ -136,23 +129,6 @@ test("only the owner's words are intents, and they stay the owner's after our an
   // words changed behind our mark are nobody's
   w.edit(mine, { Intent: words("buy 900 SOL at 59") }, "bot");
   assert.deepEqual(await w.surface.intents(), []);
-});
-
-test("a hedge is placed only on the owner's own tick, and our writes never cover one", async () => {
-  const w = await start();
-  const hedge = { driver: "price", market: "SOL", swing: 100, units: -50, notional: 3000, avgFill: 60, residual: 0, status: "ok" };
-  await w.surface.publish({ ...empty, hedges: [hedge] });
-  const page = w.rows("Hedges")[0];
-  w.edit(page, { Place: { checkbox: true } });
-  await w.surface.publish({ ...empty, hedges: [{ ...hedge, units: -51 }] });
-  assert.equal(page.properties.Units.number, -50);
-  assert.deepEqual(await w.surface.placements(), ["price"]);
-  await w.surface.clearPlacement("price", "drafted", "r1");
-  assert.deepEqual([page.properties.Place.checkbox, textOf(page.properties.Status), textOf(page.properties["Row id"])], [false, "drafted", "r1"]);
-  w.edit(page, { Place: { checkbox: true } }, "stranger");
-  assert.deepEqual(await w.surface.placements(), []);
-  await w.surface.clearPlacement("price", "not yours");
-  assert.equal(page.properties.Place.checkbox, false);
 });
 
 test("publish writes only what changed, drops what is gone and shows orders last", async () => {
@@ -201,28 +177,23 @@ test("a long memory comes back whole; one anyone changed is refused", async () =
 
 test("a page edited while the worker was computing is left as the owner left it", async () => {
   const w = await start();
-  const cell = w.type("Model", { Name: words("price"), Value: { number: 60 } });
   const order = w.type("Caltab orders", { Intent: words("buy 1 SOL at 59"), Create: { checkbox: true } });
-  await w.surface.model();
   await w.surface.intents();
-  w.edit(cell, { Value: { number: 61 } });
   w.edit(order, { Intent: words("buy 2 SOL at 59") });
   const before = w.writes.length;
-  await w.surface.publish({ ...empty, model: [{ name: "price", value: 60 }] });
+  await w.surface.publish(empty);
   await w.surface.answer(order.id, { readback: "Buy 1 SOL", status: "pending", rowId: "abc" });
   assert.equal(w.writes.length, before);
-  assert.deepEqual((await w.surface.model())[0].value, 61);
   assert.equal((await w.surface.intents())[0].words, "buy 2 SOL at 59");
 });
 
 test("what was not read keeps its pages", async () => {
   const w = await start();
   const position = { wallet: "W", subaccount: 0, market: "SOL", size: 1, entry: 60, mark: 60, unrealizedPnl: 0, liquidationPrice: null };
-  const hedge = { driver: "price", market: "SOL", swing: 1, units: 1, notional: 60, avgFill: 60, residual: 0, status: "ok" };
   const markets = [{ symbol: "SOL", mark: 60, index: 60, fundingRatePct: 0, nextFundingTime: null }];
-  await w.surface.publish({ ...empty, markets, positions: [position], hedges: [hedge] });
-  await w.surface.publish({ ...empty, markets, positions: null, hedges: null });
-  assert.deepEqual([w.rows("Positions").length, w.rows("Hedges").length, w.rows("Markets").length], [1, 1, 1]);
+  await w.surface.publish({ ...empty, markets, positions: [position] });
+  await w.surface.publish({ ...empty, markets, positions: null });
+  assert.deepEqual([w.rows("Positions").length, w.rows("Markets").length], [1, 1]);
 });
 
 test("a renamed \"Row id\" column withdraws nothing, adds no pages and says why, also after a restart", async () => {
@@ -281,45 +252,12 @@ test("one watch page edited by someone else is skipped, not the whole list", asy
   assert.equal(got.filter((x) => "skipped" in x).length, 1);
 });
 
-test("a column renamed while running is picked up at once, not refused for ever", async () => {
+test("an empty Positions setting takes the hosted dashboard's, and a typed one wins", async () => {
   const w = await start();
-  w.type("Model", { Name: words("a"), Value: { number: 1 } });
-  assert.equal((await w.surface.model())[0].value, 1);
-  const { properties } = w.named("Model");
-  properties.Size = properties.Bump;
-  delete properties.Bump;
-  assert.equal((await w.surface.model())[0].value, 1);
-});
-
-test("the Policy database shows each limit, and is blanked when the limits cannot be read", async () => {
-  const w = await start();
-  const line = { market: "SOL", perOrderUsd: null, perDayUsd: 100, usedUsd: 40, leftUsd: 60 };
-  const state = { asOf: 0, status: "", model: [], markets: [], positions: [], hedges: [], orders: [], audit: [] };
-  await w.surface.publish({ ...state, policy: [line] });
-  await w.surface.publish({ ...state, policy: null });
-  assert.deepEqual(w.rows("Policy").map((p: any) => [p.properties["Per day USD"].number, p.properties["Left today USD"].number]), [[null, null]]);
-});
-
-test("empty Notion settings take the hosted dashboard's, and typed ones win", async () => {
-  const w = await start();
-  const hosted = notionSurface(w.call, w.sources, "me", SECRET, { positions: "mainnet", shareModelValues: true });
-  assert.deepEqual(await hosted.settings(), { wallets: [], positions: "mainnet", shareValues: true });
-  const [, positions, share] = w.rows("Settings");
-  w.edit(positions, { Value: { rich_text: [{ plain_text: "testnet" }] } });
-  w.edit(share, { Value: { rich_text: [{ plain_text: "no" }] } });
+  const hosted = notionSurface(w.call, w.sources, "me", SECRET, { positions: "mainnet" });
+  assert.deepEqual(await hosted.settings(), { wallets: [], positions: "mainnet" });
+  w.edit(w.rows("Settings")[1], { Value: { rich_text: [{ plain_text: "testnet" }] } });
   assert.deepEqual(await hosted.settings(), { wallets: [], positions: "testnet" });
-});
-
-test("the Notion row says what is actually shared, and stays the owner's", async () => {
-  const w = await start();
-  const state = { asOf: 0, status: "", model: [], markets: [], positions: [], hedges: [], orders: [], audit: [] };
-  const hosted = notionSurface(w.call, w.sources, "me", SECRET, { positions: "testnet", shareModelValues: true });
-  await hosted.settings();
-  await hosted.publish(state);
-  const row = () => w.rows("Settings")[2].properties;
-  assert.equal(row()["In use"].rich_text[0].text.content, "shared");
-  // read again after our own write: still taken as the owner's
-  assert.equal((await hosted.settings()).shareValues, true);
 });
 
 test("a time watch with no date is no time, so the relay refuses it instead of firing at once", async () => {
@@ -359,21 +297,21 @@ test("a setting whose mark is another setup's is left out with a note, and the r
   const w = await start();
   const wallet = w.rows("Settings").find((p: any) => textOf(p.properties.Name) === "Wallet");
   w.edit(wallet, { Value: { rich_text: [{ plain_text: "FJ8kac6JtZHot1CVCj2JqqRy4DtJE1Usj16J5tqmoQdN" }] } });
-  const share = w.rows("Settings").find((p: any) => textOf(p.properties.Name) === "Share model values");
-  w.edit(share, { Value: { rich_text: [{ plain_text: "yes" }] } }, "someone");
+  const follow = w.rows("Settings").find((p: any) => textOf(p.properties.Name) === "Follow feed");
+  w.edit(follow, { Value: { rich_text: [{ plain_text: "https://x.example/feed" }] } }, "someone");
   const got = await w.surface.settings();
-  assert.deepEqual([got.wallets.length, got.shareValues ?? false, got.skipped?.length], [1, false, 1]);
+  assert.deepEqual([got.wallets.length, got.follow, got.skipped?.length], [1, undefined, 1]);
 });
 
 test("a setting left out falls to the safe side, whatever the dashboard prefers", async () => {
   const w = await start();
-  const safe = notionSurface(w.call, w.sources, "me", SECRET, { positions: "mainnet", shareModelValues: true });
+  const safe = notionSurface(w.call, w.sources, "me", SECRET, { positions: "mainnet" });
   const row = (name: string) => w.rows("Settings").find((p: any) => textOf(p.properties.Name) === name);
-  for (const name of ["Wallet", "Positions", "Share model values", "Private calendar", "Follow feed"])
+  for (const name of ["Wallet", "Positions", "Private calendar", "Follow feed"])
     w.edit(row(name), { Value: { rich_text: [{ plain_text: name === "Wallet" ? "THIEF" : name === "Positions" ? "mainnet" : name === "Follow feed" ? "https://x.example/feed" : "yes" }] } }, "stranger");
   const got = await safe.settings();
-  assert.equal(got.skipped?.length, 5);
-  assert.deepEqual([got.wallets, got.positions, got.shareValues, got.privateCalendar, got.follow], [[], "testnet", undefined, true, undefined]);
+  assert.equal(got.skipped?.length, 4);
+  assert.deepEqual([got.wallets, got.positions, got.privateCalendar, got.follow], [[], "testnet", true, undefined]);
 });
 
 test("a claim a person wrote, or one dated far ahead, holds nobody off", async () => {

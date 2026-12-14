@@ -182,14 +182,11 @@ function surfaceFor(ordersNetwork: "devnet" | "mainnet" | undefined, words: stri
   const surface: Surface = {
     name: "notion",
     settings: async () => ({ wallets: [wallet], positions: "testnet", ...(ordersNetwork ? { ordersNetwork } : {}) }),
-    model: async () => [],
     intents: async () => [...intentList.values()].map((i) => ({ ...i })),
     answer: async (id, a) => {
       answers.set(id, a);
       if (a.rowId) Object.assign(intentList.get(id)!, { rowId: a.rowId, create: false });
     },
-    placements: async () => [],
-    clearPlacement: async () => {},
     publish: async () => {},
     lines: async () => [],
     watches: async () => [],

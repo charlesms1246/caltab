@@ -3,7 +3,7 @@
 // item counts only if the owner wrote it last, or the worker did and its signed mark still matches.
 import { createHash } from "node:crypto";
 import { querier, type Call } from "./notion.ts";
-import { MemoryRejected, ownerMark, type Answer, type Intent, type ModelCell, type Prefs, type Published, type RecurringLine, type Surface, type WatchSpec } from "./surface.ts";
+import { MemoryRejected, ownerMark, type Answer, type Intent, type Prefs, type Published, type RecurringLine, type Surface, type WatchSpec } from "./surface.ts";
 
 const text = (content: string) => (content ? [{ text: { content: content.slice(0, 2000) } }] : []);
 const title = (v: string) => ({ title: text(v) });
@@ -39,11 +39,8 @@ const LEASE_MS = 20 * 60_000;
 export const PAGE_TAKEN = "this page is already served by another Caltab setup: it is left alone until that one has been quiet for 20 minutes. Two setups under different Notion integrations are told apart only if the integration may read users. If someone else's integration holds this page, remove their access to it and delete the 'Caltab served by' line";
 const SCHEMA: Record<string, Record<string, object>> = {
   Settings: { ...NAME, Value: words, "In use": words, Mark: words },
-  Model: { ...NAME, Value: num, Formula: words, Role: options("driver", "line", "target", "hedge"), Market: words, Kind: options("binary", "continuous"), Bump: num, Computed: num, Problem: words, Mark: words },
   Markets: { ...NAME, Mark: num, Index: num, "Funding %": num, "Next funding": { date: {} } },
   Positions: { ...NAME, Wallet: words, Subaccount: num, Size: num, Entry: num, Mark: num, "Unrealized PnL": num, Liquidation: num },
-  Hedges: { ...NAME, Market: words, Swing: num, Units: num, Notional: num, "Average fill": num, Residual: num, Status: words, Place: { checkbox: {} }, "Row id": words },
-  Policy: { ...NAME, "Per order USD": num, "Per day USD": num, "Used today USD": num, "Left today USD": num },
   Audit: { ...NAME, Verdict: words, Tx: { url: {} }, Memo: words },
   Recurring: {
     ...NAME, Market: words, Action: options("reduce", "buy", "sell", "target"), Amount: words, Every: options("daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun"), "Time UTC": words,
@@ -90,7 +87,7 @@ export async function setupNotion(call: Call, page: string, secret: string): Pro
     have.push(...list.results.map((p: any) => str(p.properties.Name)));
     next = list.has_more ? list.next_cursor : "";
   } while (next);
-  for (const [name, value] of [["Wallet", ""], ["Positions", ""], ["Share model values", ""], ["Private calendar", ""], ["Follow feed", ""], ["Orders network", ""]]) {
+  for (const [name, value] of [["Wallet", ""], ["Positions", ""], ["Private calendar", ""], ["Follow feed", ""], ["Orders network", ""]]) {
     if (have.includes(name)) continue;
     const made = await call("POST", "/pages", { parent: { type: "data_source_id", data_source_id: sources.Settings }, properties: { Name: title(name), Value: rich(value) } });
     await call("PATCH", `/pages/${made.id}`, { properties: { Mark: rich(ownerMark(secret, made.id, JSON.stringify([name, value]))) } });
@@ -132,7 +129,7 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
   }
   const owners = async (page: any, mark: string) => page.last_edited_by?.id === owner || (page.last_edited_by?.id === (await bot()) && str(page.properties.Mark) === mark);
 
-  /** A settings or model page, or an error naming it: a skipped line would give wrong numbers. */
+  /** A settings page, or an error naming it: a skipped line would give wrong numbers. */
   async function typed(kind: string, page: any, fields: (string | number | null)[]) {
     const mark = ownerMark(secret, page.id, JSON.stringify(fields));
     if (![owner, await bot()].includes(page.created_by?.id) || !(await owners(page, mark)))
@@ -162,7 +159,6 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
   const unnamed = (list: any[]) => list.some((page) => !page.properties["Row id"]);
 
   const read = new Map<string, any>(); // intent pages returned by the last intents()
-  const cells = new Map<string, { page: any; mark: string }>(); // model pages trusted by the last model()
   /** A line of the worker's own in Settings, which settings() ignores by name. */
   async function note(name: string, value?: string) {
     const page = (await pages("Settings")).find((p) => str(p.properties.Name) === name);
@@ -189,10 +185,9 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
   }
   // who serves this page: a line each setup renews, which the other reads before it does anything
   const who = createHash("sha256").update(secret).digest("hex").slice(0, 12);
-  const ticked = new Map<string, any>(); // hedge pages seen ticked by the last placements()
   const items = new Map<string, { page: any; mark: string; theirs: string[] }>(); // lines and watches last read
 
-  /** The owner's pages of one database, each checked like a model cell. */
+  /** The owner's pages of one database, each checked like a setting. */
   async function owned(database: string, properties: string[], skipped?: { id: string; skipped: string }[], whenSet: string[] = []) {
     const out: { id: string; get: (name: string) => unknown }[] = [];
     for (const page of await pages(database)) {
@@ -223,14 +218,12 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
       const page = old.get(key(row));
       old.delete(key(row));
       if (!page) await make(name, row);
-      // a hedge the owner has just ticked is left alone until it is read: our write would hide who ticked it
-      else if (page.properties.Place?.checkbox !== true) await change(page, row);
+      else await change(page, row);
     }
     for (const page of remove ? old.values() : [])
-      if (page.created_by?.id === (await bot()) && page.properties.Place?.checkbox !== true) await call("PATCH", `/pages/${page.id}`, { in_trash: true });
+      if (page.created_by?.id === (await bot())) await call("PATCH", `/pages/${page.id}`, { in_trash: true });
   }
 
-  let sharing: { page: any; mark: string; on: boolean } | undefined;
   return {
     name: "notion",
 
@@ -253,54 +246,26 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
       for (const page of await pages("Settings")) {
         const name = str(page.properties.Name);
         const value = str(page.properties.Value).trim();
-        if (!["Wallet", "Positions", "Orders network", "Share model values", "Private calendar", "Follow feed"].includes(name)) continue;
+        if (!["Wallet", "Positions", "Orders network", "Private calendar", "Follow feed"].includes(name)) continue;
         // one that is not proved the owner's is left out, so its default holds: that is the safe side
         // for every one of them, and the rest of the page still works
         try {
-          const mark = await typed("setting", page, [name, value]);
-          if (name === "Share model values") sharing = { page, mark, on: false };
+          await typed("setting", page, [name, value]);
           values[name] = value;
         } catch (e) {
           skipped.push((e as Error).message);
           left.add(name);
         }
       }
-      // a setting left out falls to the safe side, not to the dashboard's preference
-      const share = left.has("Share model values") ? false : values["Share model values"] ? values["Share model values"].toLowerCase() === "yes" : prefs?.shareModelValues === true;
-      if (sharing) sharing.on = share;
       return {
         ...(skipped.length && { skipped }),
         wallets: (values.Wallet ?? "").split(",").map((w) => w.trim()).filter(Boolean),
         positions: (left.has("Positions") ? "" : values.Positions || prefs?.positions)?.toLowerCase() === "mainnet" ? "mainnet" : "testnet",
         // only the word Mainnet turns it on; a setting left out (not proved the owner's) stays devnet
         ...(!left.has("Orders network") && values["Orders network"]?.trim().toLowerCase() === "mainnet" && { ordersNetwork: "mainnet" as const }),
-        ...(share && { shareValues: true }),
         ...((left.has("Private calendar") || values["Private calendar"]?.toLowerCase() === "yes") && { privateCalendar: true }),
         ...(values["Follow feed"] && { follow: values["Follow feed"] }),
       };
-    },
-
-    async model() {
-      const list: ModelCell[] = [];
-      cells.clear();
-      for (const page of await pages("Model")) {
-        const p = page.properties;
-        const [name, formula, role, market, kind] = [str(p.Name), str(p.Formula), str(p.Role), str(p.Market), str(p.Kind)].map((v) => v.trim());
-        if (!name) continue;
-        const value = plain(p.Value) as number | null;
-        const bump = plain(p.Bump) as number | null;
-        const mark = await typed("model cell", page, [name, formula ? null : value, formula, role, market, kind, bump]);
-        cells.set(name, { page, mark });
-        list.push({
-          name,
-          role: (["driver", "target", "hedge"].includes(role) ? role : "line") as ModelCell["role"],
-          ...(formula ? { formula } : value !== null && { value }),
-          ...(market && { market }),
-          ...((kind === "binary" || kind === "continuous") && { kind }),
-          ...(bump !== null && { bump }),
-        });
-      }
-      return list;
     },
 
     async lines() {
@@ -382,28 +347,11 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
       });
     },
 
-    async placements() {
-      ticked.clear();
-      const drivers: string[] = [];
-      for (const page of await pages("Hedges")) {
-        if (page.properties.Place?.checkbox !== true) continue;
-        const driver = str(page.properties.Name);
-        ticked.set(driver, page);
-        if (page.last_edited_by?.id === owner) drivers.push(driver);
-      }
-      return drivers;
-    },
-
-    async clearPlacement(driver: string, note: string, rowId?: string) {
-      const page = ticked.get(driver);
-      if (page) await change(page, { Place: checkbox(false), Status: rich(note), "Row id": rich(rowId ?? "") });
-    },
-
     async publish(state: Published) {
       // marks move all the time, so only the markets in use are shown
-      const used = new Set([...(state.hedges ?? []), ...(state.positions ?? []), ...state.orders].map((x) => x.market));
+      const used = new Set([...(state.positions ?? []), ...state.orders].map((x) => x.market));
       // with an input unread, which markets are in use is not known either
-      const complete = state.hedges !== null && state.positions !== null;
+      const complete = state.positions !== null;
       if (!used.size) for (const symbol of ["SOL", "BTC", "ETH"]) used.add(symbol);
       await mirror(
         "Markets",
@@ -419,27 +367,7 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
         })),
         (p) => `${str(p.Wallet)} ${plain(p.Subaccount)} ${str(p.Name)}`,
       );
-      if (state.hedges) await mirror(
-        "Hedges",
-        state.hedges.map((h) => ({ Name: title(h.driver), Market: rich(h.market), Swing: number(h.swing), Units: number(h.units), Notional: number(h.notional), "Average fill": number(h.avgFill), Residual: number(h.residual), Status: rich(h.status) })),
-        (p) => str(p.Name),
-      );
       await note("Status", state.status);
-      // what is actually shared: an empty row follows the hosted dashboard
-      if (sharing) await change(sharing.page, { "In use": rich(sharing.on ? "shared" : "not shared"), Mark: rich(sharing.mark) }, ["Name", "Value"]);
-      // computed values beside the owner's cells, carrying the mark so their words stay theirs
-      for (const v of state.model) {
-        const cell = cells.get(v.name);
-        if (cell) await change(cell.page, { Computed: number(v.value), Problem: rich(v.error ?? ""), Mark: rich(cell.mark) }, ["Name", "Value", "Formula", "Role", "Market", "Kind", "Bump"]);
-      }
-      if (state.policy) await mirror(
-        "Policy",
-        state.policy.map((l) => ({ Name: title(l.market), "Per order USD": number(l.perOrderUsd), "Per day USD": number(l.perDayUsd), "Used today USD": number(l.usedUsd), "Left today USD": number(l.leftUsd) })),
-        (p) => str(p.Name),
-      );
-      // limits that could not be read leave no old numbers standing
-      else if (state.policy === null) for (const page of await pages("Policy"))
-        if (page.created_by?.id === (await bot())) await change(page, { "Per order USD": number(null), "Per day USD": number(null), "Used today USD": number(null), "Left today USD": number(null) });
       await mirror("Audit", state.audit.map((a) => ({ Name: title(a.id), Verdict: rich(a.verdict), Tx: url(a.tx), Memo: rich(a.memo) })), (p) => str(p.Name));
 
       // order statuses last, so they never run ahead of what is shown beside them

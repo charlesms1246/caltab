@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { fleet, type Connection, type Deps } from "../src/fleet.ts";
 import type { Sheets } from "../src/google.ts";
 import { ensure } from "../src/setup.ts";
-import { share } from "../src/share.ts";
 import { tick } from "../src/sync.ts";
 import { TABS } from "../template/template.ts";
 import { fake } from "./fake.ts";

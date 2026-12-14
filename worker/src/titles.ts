@@ -144,7 +144,6 @@ export function repeating(e: Written, now: number, markets: string[]): null | { 
   if ("ignore" in parsed) return null;
   if ("fix" in parsed) return parsed;
   const { side, size, price, market, swap, assumed } = parsed as Parsed;
-  if (side === "hedge") return { fix: "a hedge is not repeated: its size changes with your model" };
   const from = Date.parse(e.start?.dateTime ?? "");
   const minutes = (Date.parse(e.end?.dateTime ?? "") - from) / 60_000;
   const rule = e.recurrence!.length === 1 ? e.recurrence![0].match(/^RRULE:FREQ=(DAILY|WEEKLY)(?:;WKST=[A-Z]{2})?(?:;BYDAY=([A-Z]{2}))?$/) : null;

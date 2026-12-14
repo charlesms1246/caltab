@@ -16,7 +16,7 @@ async function run(cells: Record<string, string | boolean>, prefs?: Prefs) {
   return { network: m.cells.get("_caltab!D1"), asked: asked.find((p) => p.startsWith("/v1/state"))! };
 }
 
-const dashboard: Prefs = { positions: "mainnet", shareModelValues: false };
+const dashboard: Prefs = { positions: "mainnet" };
 
 test("the dashboard's holdings network applies only where the sheet leaves its own empty", async () => {
   const empty = await run({}, dashboard);
