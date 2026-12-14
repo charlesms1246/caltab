@@ -58,7 +58,7 @@ export function parseIntent(
   if (found.length > 1) return { fix: `which market is "${asked}"?` };
   if (!found.length) {
     // a mint the relay could not find on a curve or a pool
-    if (/^[1-9a-hj-np-z]{32,44}$/.test(asked)) return { fix: "we can't find where this coin trades (no launch curve and no pool against SOL), so we can't place this order" };
+    if (/^[1-9a-z]{32,44}$/.test(asked)) return { fix: "we can't find where this coin trades (no launch curve and no pool against SOL), so we can't place this order" };
     const list = [...FIRST.filter((m) => ctx.markets.includes(m)), ...ctx.markets.filter((m) => !FIRST.includes(m))];
     return { fix: `unknown market ${asked.toUpperCase()}; markets: ${list.slice(0, 8).join(", ")}${list.length > 8 ? `, … (${list.length} in all)` : ""}` };
   }

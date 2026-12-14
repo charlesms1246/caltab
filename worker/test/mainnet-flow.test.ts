@@ -32,7 +32,8 @@ creatorBytes[0] |= 0x80;
 const key = () => { const b = randomBytes(32); b[0] |= 0x80; return b58(b); };
 const mint = key();
 const creator = b58(creatorBytes);
-const unknown = key();
+// lowercased, this one has i, l and o in it: a lowercased address can, whatever its capitals
+const unknown = "LiooLiooLiooLiooLiooLiooLiooLiooLioo1";
 const life = { blockhash: "4NCYB3kRT8sCNodPNuCZo8VUh4xqpBQxsxed2wd9xaD4", lastValidBlockHeight: 1n };
 const token = "t".repeat(32);
 
