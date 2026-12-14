@@ -27,11 +27,11 @@ import { DUTY_SIZE, poolAddress, readPool } from "./duty.ts";
 import { keeperClient } from "./keeper-client.ts";
 import { quickTrade } from "./quick.ts";
 import { RowError, rowStore } from "./rows.ts";
-import { dutyState, findFill, run, type Bonded } from "./watch.ts";
+import { dutyState, findFill, mainnetVenue, run, withCoin, type Bonded } from "./watch.ts";
 import { account, markets } from "./state.ts";
 import { price } from "./coingecko.ts";
-import type { PumpVenue } from "./pump.ts";
-import { expected, liveCoin } from "./pump-read.ts";
+import type { PumpMarket, PumpVenue } from "./pump.ts";
+import { expected, liveCoin, resolveCoin } from "./pump-read.ts";
 import { describePump, pumpDifferences, pumpLines } from "./pump-review.ts";
 import { scale } from "./pump.ts";
 import { pumpMarkets } from "./pump-market.ts";
@@ -65,6 +65,8 @@ export function relay(
     pump = null as PumpVenue | null,
     // the coins listed on mainnet, read-only: users sign mainnet orders in their own wallets
     pumpMainnet = null as PumpVenue | null,
+    // read-only mainnet connection; mainnet orders are signed and sent by the user's own wallet
+    mainnetRpc = patientRpc(process.env.MAINNET_RPC_URL || "https://api.mainnet-beta.solana.com") as Rpc<SolanaRpcApi>,
     // Phoenix builder code, for Phoenix orders only; the test venue never carries it.
     builder = "",
     // The one other origin allowed to call /v1 from a browser (the Excel add-in). Closed when empty.
@@ -206,7 +208,6 @@ export function relay(
   };
 
   // read only: balances for the holdings page when the app is switched to mainnet
-  const mainnetRpc = patientRpc(process.env.MAINNET_RPC_URL || "https://api.mainnet-beta.solana.com");
 
   const venue = async (): Promise<Venue> => {
     if (testVenue) return { ...testVenue, builder: undefined };
@@ -217,18 +218,24 @@ export function relay(
   // Builds the row's transaction and reads it back.
   async function prepare(id: string, k: string) {
     const row = rows.open(id, k);
-    const coin = pump?.markets.some((m) => m.symbol === row.market) ? pump : null;
-    const lifetime = blockhash ? await blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };
-    let tx, view: any, problems: string[];
-    if (coin) {
+    // a mainnet row is built and read on mainnet; everything else on devnet
+    const onMain = row.network === "mainnet";
+    const reader = onMain ? mainnetRpc : rpc;
+    const listed = onMain ? null : pump?.markets.find((m) => m.symbol === row.market);
+    const lifetime = onMain ? (await mainnetRpc.getLatestBlockhash().send()).value : blockhash ? await blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };
+    let tx, view: any, problems: string[], coin: PumpVenue | null = null;
+    if (onMain || listed) {
+      if (onMain && !pumpMainnet) throw new RowError(409, "mainnet isn't open yet");
+      // a mainnet coin is named by its mint and read fresh; a devnet coin is checked against its listing
+      const live = reader ? await (onMain ? resolveCoin(reader, row.market).catch(() => null) : liveCoin(reader, listed!.mint).catch(() => null)) : null;
+      if (onMain && !live) throw new RowError(409, "this coin isn't on its launch curve any more, so we can't place this order");
       // the creator vault depends on the coin's creator, so a changed creator would fail on chain: refresh and say so
-      const listed = coin.markets.find((m) => m.symbol === row.market)!;
-      const live = rpc ? await liveCoin(rpc, listed.mint).catch(() => null) : null;
-      if (live?.complete) throw new RowError(409, "this coin has finished its launch phase and now trades somewhere else, so we can't place this order");
-      if (live && live.creator !== listed.creator) {
-        listed.creator = live.creator;
+      if (!onMain && live && "complete" in live && live.complete) throw new RowError(409, "this coin has finished its launch phase and now trades somewhere else, so we can't place this order");
+      if (!onMain && live && "creator" in live && live.creator !== listed!.creator) {
+        listed!.creator = live.creator;
         throw new RowError(409, "this coin's details changed since the order was made. We've refreshed them: open the link again");
       }
+      coin = onMain ? { ...pumpMainnet!, markets: [live as PumpMarket] } : pump!;
       tx = await buildTransaction(row, coin, lifetime);
       view = await describePump(tx, coin);
       problems = pumpDifferences(view, row);
@@ -240,11 +247,11 @@ export function relay(
       problems = differences(view, row, (market.tickSize * 10 ** market.baseLotsDecimals) / 1e6);
     }
     const now = Date.now() / 1000;
-    const clock = chainTime ?? (rpc && (async () => Number((await fetchSysvarClock(rpc, { commitment: "confirmed" })).unixTimestamp)));
+    const clock = onMain ? async () => Number((await fetchSysvarClock(mainnetRpc, { commitment: "confirmed" })).unixTimestamp) : (chainTime ?? (rpc && (async () => Number((await fetchSysvarClock(rpc, { commitment: "confirmed" })).unixTimestamp))));
     // only needed near the start: offered early, the wallet's simulation would fail
     const early = now < row.notBefore || (clock !== null && now < row.notBefore + 60 && (await clock()) < row.notBefore);
     const closed =
-      !testVenue || !blockhash ? "Signing opens when the relay has its testnet venue."
+      (onMain ? !pumpMainnet : !testVenue || !blockhash) ? "Signing opens when the relay has its venue."
       : row.mode !== "sign" ? "This row is signed ahead of time."
       : row.status !== "pending" ? `This row is ${row.status}.`
       : early ? "The window has not opened yet. Try again in a few seconds, or at the time above."
@@ -326,7 +333,7 @@ export function relay(
   // What the signing page should do next for a pre-signed row.
   async function nextStep(id: string, k: string) {
     const row = rows.open(id, k);
-    if (!testVenue || !rpc) throw new RowError(409, "nothing to sign here");
+    if (row.network === "mainnet" ? !pumpMainnet : !testVenue || !rpc) throw new RowError(409, "nothing to sign here");
     if (row.mode === "sign") return refundStep(row);
     const nonceAccount = await nonceAddress(row.wallet, row.id);
     const bond = row.mode === "bonded" && bonded ? { program: bonded.program, keeper: bonded.keeper, venue: bonded.venue, payout: row.duty?.payout ?? bonded.payout } : undefined;
@@ -379,14 +386,16 @@ export function relay(
   async function refundStep(row: ReturnType<typeof rows.open>) {
     const nonceAccount = await onceAddress(row.wallet, row.id);
     const base = { row: { ...row, signed: undefined, fill: undefined }, venue: testVenue!, nonceAccount };
-    const { value: lamports } = await rpc!.getBalance(nonceAccount, { commitment: "confirmed" }).send();
+    const onMain = row.network === "mainnet";
+    const chain = onMain ? mainnetRpc : rpc!;
+    const { value: lamports } = await chain.getBalance(nonceAccount, { commitment: "confirmed" }).send();
     // the time check refuses every offered transaction after the window; the chain clock trails
     // nor while one just offered may still land: with the deposit back it could run a second time
     if (!lamports || Date.now() / 1000 < row.notAfter + 60 || Date.now() < (row.offeredUntil ?? 0)) return { ...base, step: "done" as const };
     // The account is there because a transaction for this row ran. Once the deposit is back nothing on
     // chain would stop a second one, so the row is closed to re-arming first.
-    if (row.status !== "filled") rows.ran(row.id, (await findFill(row, rpc!, { ...testVenue!, pump: pump ?? undefined })).fill, nonceAccount, row.tenant);
-    const { value } = await rpc!.getLatestBlockhash({ commitment: "confirmed" }).send();
+    if (row.status !== "filled") rows.ran(row.id, (await findFill(row, chain, withCoin(onMain ? mainnetVenue(pumpMainnet) : { ...testVenue!, pump: pump ?? undefined }, row))).fill, nonceAccount, row.tenant);
+    const { value } = await chain.getLatestBlockhash({ commitment: "confirmed" }).send();
     return { ...base, step: "refund" as const, lamports: String(lamports), blockhash: value.blockhash as string, lastValidBlockHeight: String(value.lastValidBlockHeight) };
   }
 
@@ -401,7 +410,8 @@ export function relay(
       return signedBy(transaction, expected.messageBytes, next.row.wallet);
     };
     if (!(await good().catch(() => false))) throw new RowError(400, "not this row's transaction signed by its wallet");
-    const result = await sendIfSimulates(rpc!, transaction);
+    // the user's own wallet signed this; the relay only passes it on, to the network the row is on
+    const result = await sendIfSimulates(next.row.network === "mainnet" ? mainnetRpc : rpc!, transaction);
     if (!result.sent) throw new RowError(409, "the network refused it in simulation");
     return { signature: result.signature };
   }
@@ -639,8 +649,21 @@ export function relay(
       // a connection since removed is simply not recorded
       const known = docs.list(tenant).some((c) => c.id === connection) ? (connection as string) : undefined;
       await holdsDeposit(rows, id, order);
-      const solUsd = pump?.markets.some((m) => m.symbol === order.market) ? await price("So11111111111111111111111111111111111111112") : null;
-      return rows.put(id, order, v, (m) => stats.markets.find((s: any) => s.symbol === m)?.mark_price, undefined, false, { surface, connection: known }, pump ? { venue: pump, solUsd } : undefined);
+      const SOL_MINT = "So11111111111111111111111111111111111111112";
+      let coins = pump ? { venue: pump, solUsd: null as number | null } : undefined;
+      if (order.network === "mainnet") {
+        // a mainnet coin is named by its mint, read from the chain, and its price checked against CoinGecko
+        if (!pumpMainnet) throw new RowError(409, "mainnet isn't open yet");
+        if (order.mode !== "sign") throw new RowError(400, "on mainnet you sign each order in your wallet");
+        if (typeof order.market !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(order.market)) throw new RowError(400, "name the coin by its address");
+        const [coin, usd] = await Promise.all([resolveCoin(mainnetRpc, order.market).catch(() => null), price(order.market).catch(() => null)]);
+        if (!coin) throw new RowError(400, "this coin isn't on its launch curve, so we can't place this order yet");
+        if (!usd) throw new RowError(400, "we couldn't price this token, so we won't guess");
+        if (typeof order.limitPrice !== "number" || Math.abs(order.limitPrice / usd - 1) > 0.1) throw new RowError(400, "CoinGecko's price is far from your limit, so we won't send this");
+        coins = { venue: { ...pumpMainnet, markets: [coin] }, solUsd: null };
+      }
+      if (coins && coins.venue.markets.some((m) => m.symbol === order.market)) coins.solUsd = await price(SOL_MINT).catch(() => null);
+      return rows.put(id, order, v, (m) => stats.markets.find((s: any) => s.symbol === m)?.mark_price, undefined, false, { surface, connection: known }, coins);
     }
     const row = url.pathname.match(/^\/v1\/rows\/([0-9a-f]{12})$/);
     if (row && method === "PUT") {
@@ -957,6 +980,7 @@ if (import.meta.main) {
   const rpc = patientRpc(http);
   const venue: Venue | null = process.env.VENUE_FILE ? JSON.parse(readFileSync(process.env.VENUE_FILE, "utf8")) : null;
   const pumpFile: PumpVenue | null = process.env.PUMP_FILE ? JSON.parse(readFileSync(process.env.PUMP_FILE, "utf8")) : null;
+  const pumpMainnetFile: PumpVenue | null = process.env.PUMP_MAINNET_FILE ? JSON.parse(readFileSync(process.env.PUMP_MAINNET_FILE, "utf8")) : null;
   const linkSecret = process.env.LINK_SECRET ?? "";
   if (linkSecret.length < 32 || linkSecret === process.env.RELAY_TOKEN) throw new Error("LINK_SECRET must be at least 32 characters and differ from RELAY_TOKEN");
   const agent: Agent | null = process.env.RELAY_AGENT_TOKEN
@@ -986,7 +1010,7 @@ if (import.meta.main) {
     linkSecret,
     testVenue: venue,
     pump: pumpFile,
-    pumpMainnet: process.env.PUMP_MAINNET_FILE ? JSON.parse(readFileSync(process.env.PUMP_MAINNET_FILE, "utf8")) : null,
+    pumpMainnet: pumpMainnetFile,
     builder: process.env.PHOENIX_BUILDER_CODE || "",
     addinOrigin: process.env.ADDIN_ORIGIN || "",
     icsFeedVersion: process.env.ICS_FEED_VERSION || "1",
@@ -1029,5 +1053,5 @@ if (import.meta.main) {
   })();
   // This process, not the sheet, decides when orders go out.
   // WATCH_RPC_URL gives the watcher an RPC of its own, apart from the one the public pages use.
-  if (venue) run(server.rows, process.env.WATCH_RPC_URL ? patientRpc(process.env.WATCH_RPC_URL) : rpc, venue && { ...venue, pump: pumpFile ?? undefined }, ws, bonded);
+  if (venue) run(server.rows, process.env.WATCH_RPC_URL ? patientRpc(process.env.WATCH_RPC_URL) : rpc, venue && { ...venue, pump: pumpFile ?? undefined }, ws, bonded, pumpMainnetFile ? { rpc: patientRpc(process.env.MAINNET_RPC_URL || "https://api.mainnet-beta.solana.com"), venue: mainnetVenue(pumpMainnetFile) } : null);
 }
