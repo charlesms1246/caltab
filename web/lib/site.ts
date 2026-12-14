@@ -1,5 +1,5 @@
-export const REPO = "https://github.com/xavio2495/caltab";
-export const WARNING = "Perpetual futures can lose your whole deposit, and rules differ by country: check yours. Not legal or financial advice.";
+export const REPO = "https://github.com/charlesms1246/caltab";
+export const WARNING = "Small coins can lose most of their value quickly, and rules differ by country: check yours. Not legal or financial advice.";
 
 // set at build time; the button is shown once there is a public template to copy
 export const TEMPLATE_URL = process.env.NEXT_PUBLIC_TEMPLATE_URL;

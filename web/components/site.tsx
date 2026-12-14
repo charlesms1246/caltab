@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 export const focus = "rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-blue";
 export const link = cn(focus, "underline underline-offset-4 hover:text-foreground");
 
-const NAV = [["/how-it-works", "How it works"], ["/security", "Security"], ["/get-started", "Get started"], ["/pitch", "Pitch"]];
+const NAV = [["/how-it-works", "How it works"], ["/security", "Security"], ["/get-started", "Get started"]];
 
 export function Header() {
   return (

@@ -46,8 +46,8 @@ const STOPS: Stop[] = [
       <div className={cn(pane, "flex items-center gap-3 p-4 pr-6 text-left")}>
         <Blob tone="yellow" className="size-14" />
         <div>
-          {tag("bg-[#eff77a]", '=HEDGE("sol")')}
-          <p className="mt-2 flex items-center gap-2 text-lg whitespace-nowrap">{logo("google-sheets.png", 22)} sell 40 SOL</p>
+          {tag("bg-[#eff77a]", '=PRICE("PULSE")')}
+          <p className="mt-2 flex items-center gap-2 text-lg whitespace-nowrap">{logo("google-sheets.png", 22)} buy $5 PULSE</p>
         </div>
       </div>
     ),

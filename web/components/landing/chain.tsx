@@ -3,15 +3,14 @@ import { cn } from "@/lib/utils";
 
 // where an order goes and what holds it to its terms
 const PARTS: { name: string; does?: string; logo?: string; tone: string }[] = [
-  { name: "Phoenix", does: "perps", logo: "phoenix.svg", tone: "hover:text-[#e8761a]" },
+  { name: "CoinGecko", does: "prices", tone: "hover:text-[#4bcc00]" },
+  { name: "pump.fun", does: "coins", tone: "hover:text-[#e8761a]" },
+  { name: "PumpSwap", does: "pools", tone: "hover:text-[#2f7fe0]" },
   { name: "Solana", logo: "solana.svg", tone: "hover:text-[#8a35f0]" },
   { name: "Solana Pay", tone: "hover:text-[#12945a]" },
-  { name: "Durable nonces", tone: "hover:text-[#2f7fe0]" },
   { name: "Lighthouse", does: "time guard", tone: "hover:text-[#d9455f]" },
-  { name: "Memo", tone: "hover:text-[#0e8f9e]" },
-  { name: "Pyth", does: "price guard", tone: "hover:text-[#7a4fe0]" },
-  { name: "Jupiter", does: "odds", tone: "hover:text-[#4a9a1c]" },
-  { name: "PREDICT", does: "odds", tone: "hover:text-[#6a4fe0]" },
+  { name: "Memo", does: "receipts", tone: "hover:text-[#0e8f9e]" },
+  { name: "Helius", does: "RPC", tone: "hover:text-[#7a4fe0]" },
 ];
 
 /** The on-chain parts rolling past in grey; one takes its colour under the pointer, and the row waits. */

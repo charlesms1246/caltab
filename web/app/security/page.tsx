@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Caltab security" };
 const HOLDS = [
   { wedge: "purple" as const, cut: "arc" as const, title: "No key outside your wallet", line: "Sheets, calendar, worker and relay hold no private key or seed phrase of yours." },
   { wedge: "blue" as const, cut: "stripe" as const, title: "The relay can't sign", line: "It builds your order and sends what you signed. The signature is only ever yours." },
-  { wedge: "green" as const, cut: "mirror" as const, title: "On time, or the bond pays you", line: "A bonded keeper lands your order in its window, or its bond is yours." },
+  { wedge: "green" as const, cut: "mirror" as const, title: "A worst case you can see", line: "Every order shows the most you can pay, fee included, and when it expires. The signed transaction refuses anything worse." },
 ];
 
 export default function Security() {
@@ -21,8 +21,8 @@ export default function Security() {
       around={
         <>
           <Tile wedge="purple" join="right" className="md:col-start-1"><Stat value="0" label="of your keys held by Caltab" /></Tile>
-          <Tile wedge="green" cut="arc" join="left" className="md:col-start-5"><Stat value="6" label="fills from a real Google Sheet, signed by a test script" /></Tile>
-          <Tile join="right" className="md:col-start-1"><Stat value="0.02 SOL" label="paid by the bond when we cut the keeper off" /></Tile>
+          <Tile wedge="green" cut="arc" join="left" className="md:col-start-5"><Stat value="3" label="kinds of real devnet trades: launch-curve buy and sell, pool buy and sell, a full order from page to receipt" /></Tile>
+          <Tile join="right" className="md:col-start-1"><Stat value="0" label="guessed prices: a coin CoinGecko or its pool can't price is left unpriced" /></Tile>
           <Tile wedge="blue" className="md:col-start-5"><Stat value="100+" label="tests on the relay alone" /></Tile>
         </>
       }
@@ -53,9 +53,9 @@ export default function Security() {
             </li>
           ))}
         </ul>
-        <p className="text-sm text-muted-foreground">Devnet orders use a test venue in Phoenix&apos;s order format.</p>
+        <p className="text-sm text-muted-foreground">Devnet trades go through pump.fun&apos;s own programs and pools on devnet.</p>
       </Tile>
-      {[["0.6–0.8 s", "to record a fill after confirmation"], ["5.8–8.3 s", "for one full sheet refresh"]].map(([value, label]) => (
+      {[["5.8–8.3 s", "for one full sheet refresh"]].map(([value, label]) => (
         <Tile key={label} wedge="red" cut="stripe" className="justify-center md:col-span-2">
           <p className="text-4xl font-semibold tracking-tight tabular-nums">{value}</p>
           <p className="text-muted-foreground">{label}</p>

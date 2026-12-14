@@ -1,23 +1,7 @@
 /** What was run on devnet, with its transactions. */
 export const PROOF: { what: string; ids: string[] }[] = [
-  { what: "Bonded keeper landed an order about 3 s after its window opened", ids: ["2JRYv2hBY6FwKZkZPBazZRoo6BHA8ScxJJbM6ysHzbDKXfLQk8mniuvQK5tApEQsFCR82kkkHHMaXiytXyNtJAyc"] },
-  { what: "Keeper cut off on purpose: nothing landed, and the claim paid 0.02 SOL", ids: ["Dkorhrv4HMBgyik4UtC8qopt451p4HwVRues1pUQDj3sFL7LPXztiG9RTLzHmadQWUmaHhQZGmm4WrCyKorH48o"] },
-  {
-    what: "Six fills from a real Google Sheet, signed by a test script",
-    ids: [
-      "38fzizdafbG2BMXJ4efAEV8GSSDMALVBGUDNsKtcjMCzq94SaJoc1juVS2jbueoBBeVeJKtfrtu7avKYbXuxSWRi",
-      "xV5fggYHyHwQApRZ4TYrELj2Tgdob9YVseWK6FrB4KCNp9YASgQYnuZ4sy7BUE3YNjXJiw6uvR6Pi7erXTiXUk5",
-      "4b8BdVA3tceyGSzF6WPVguRSgZCo4HWKDKgyUydTuww49DXJPEs3URftUtSnGxNU6njQjY26t3Tp1TETGKkVUpev",
-      "4ppvXijWa6DX3N9QtzoJJkYzN6WsToF7cLQ1M7akzpkvLtB7FW8JCzG42cn1etkVnXByayBSfuno4fDraHFjCpX8",
-      "zN6JX9k6RnppqKUHiA8LyM8Y6ta5uxvo4FDN1ta39Xb9hq2Qct14UkLGChNqxxgFAK2CwMGRw1XLS1NiRgXLAPC",
-      "31sQfv3QpTNd8Zp6gSva2rB4ta8PNhQWPKBtP19ERjkZm9yHB8AW4D7xRhDBDG4ANvG68cmS86sk1NqaRpaLyvQC",
-    ],
-  },
-  {
-    what: "Deposits returned after the window",
-    ids: [
-      "5iRUeckjqndCJtLYYhJsoijCrSn7XGaW5giVp92QFTX8MUY6BSHiE617GXTfgQ3qDwy3uuHPDDcfcQpT88JyCDAq",
-      "5GpPpS7KrB8cZJFWYC8CHEvK5aZiLhWVr9ekHMDXsGygWrB3FdrL4s3zv5NLiktyubfgzu55pnypzD6n5kR7W927",
-    ],
-  },
+  { what: "Bought and sold a live pump.fun coin on its launch curve, through the signed order with its time guard and memo", ids: ["3oSB6fcDSywPWGf83tZjhh24PADhat2i1893X2MSwZgKxu3VSdV4EXr2yCn6TG6e9g5iUcDjccARFaQxGqY1Ap1f", "3RApTib5ijA9y59BdHWhurVegeJbDa9awk3LkZZ9Vu7roV2xN7pNsF9LrMYWLjSngEY7rqNVCvN1ZEq9BjjPR9uz"] },
+  { what: "Bought and sold a coin in its PumpSwap pool, with wrapped SOL opened and closed in the same order", ids: ["3EtkT2NDZeJWYMazBkevAi1yQ6AoBufkA2mfuB8h3yxj4Bbn7XZFm7j77tu6tFDm4h6R6JiuxRhjBwaeaNqenN9h", "ykM37cLbi7HnNhvtFsCxjjsPkNfEHPaRBwHpxEsm8ekzXZAFHtn6Sia3CjT2nUmFojcX5i4djY1xmYAksXPSkut"] },
+  { what: "One order end to end: made, reviewed, signed, sent, its fill read and its receipt matched (buy, then sell)", ids: ["4Be1prirkcHecApRmPX5bt3E2T4XN9VyTiiZdz6xLLzqk81NJ4TfnuGVN6vSv59ifkjSenGz7en7cbB6mGj4SKVH", "2CrUYgzAMzBsHDH2nUUVthpYiL17HzkXR7MN7qgsJEzeihZMi6Dp1SYqdHy1pWyyjNVYf88svSGCRUe2yFYSt2xD"] },
+  { what: "Run-once deposits returned to the wallet", ids: ["4JqABF1Vr9be9e2vh8xjxRgVRBxLDctSVrc2MN64vQMQHw9WqbYVnuJkLhkhUoiTg8A4UBXCQseCfjuAnxGtFtuL"] },
 ];
