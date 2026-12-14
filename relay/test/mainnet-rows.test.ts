@@ -68,9 +68,9 @@ test("mainnet rows: the gate, the mode, the coin, the CoinGecko 10% check, and a
     assert.equal(ok.status, 200, ok.body.error);
     // 5e-7 is 25% above, 3e-7 is 25% below
     for (const limitPrice of [5e-7, 3e-7]) assert.match((await put(at(open), "0123456789ae", { limitPrice })).body.error, /CoinGecko's price is far from your limit, so we won't send this/);
-    // a coin that left its curve can't be ordered here yet
+    // a coin with neither a curve nor a pool can't be ordered
     const gone = relay(token, async () => ({ markets: [] }), { testVenue: phoenix, pumpMainnet: main, mainnetRpc: chain(calls, false) }).listen(0);
-    assert.match((await put(at(gone), "0123456789af", {})).body.error, /isn't on its launch curve/);
+    assert.match((await put(at(gone), "0123456789af", {})).body.error, /can't find where this coin trades/);
     gone.close();
     // the same row on devnet is a different row: its network can't be changed after it was accepted
     assert.match((await put(at(open), "0123456789ad", { network: "devnet" })).body.error, /network can't change/);
@@ -181,5 +181,36 @@ test("opening a mainnet row's page keeps the coin as the page builds it, even wh
     assert.equal(live.rows.get("0123456789ad")!.coin!.creator, other, "the row now holds the coin the page built");
   } finally {
     live.close();
+  }
+});
+
+test("a PumpSwap fill is read from the pool's SOL vault and the buyback share", async () => {
+  const { buildTransaction } = await import("../src/order.ts");
+  const { AMM, tokenAccount } = await import("../src/pump.ts");
+  const { getBase64EncodedWireTransaction, getCompiledTransactionMessageDecoder } = await import("@solana/kit");
+  const [pool, baseVault, quoteVault, owner] = await Promise.all([1, 2, 3, 4].map(async () => (await generateKeyPairSigner()).address));
+  const coin = { symbol: mint, mint, program: AMM as string, pool, tokenProgram: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", creator: "", amm: { baseVault, quoteVault } };
+  const venue = { ...main, ammBuyback: owner, markets: [coin] };
+  const buybackAta = await tokenAccount(owner, SOL, "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+  for (const [side, id, vaultChange, shown] of [["buy", "0123456789ab", 175_310, 175_471], ["sell", "0123456789ac", -171_297, 171_136]] as const) {
+    const rows = rowStore(":memory:", "k".repeat(32), "https://relay.example", 2);
+    const start = Date.now();
+    rows.put(id, { wallet, market: mint, side, units: 1000, limitPrice: 4.1e-7, notBefore: start - 120_000, notAfter: start + 600_000, mode: "sign", reduceOnly: false, network: "mainnet" }, phoenix, () => 0, undefined, false, {}, { venue, solUsd: 100 });
+    const tx = await buildTransaction(rows.get(id)!, venue, life);
+    const keys = getCompiledTransactionMessageDecoder().decode(tx.messageBytes).staticAccounts.map(String);
+    const post = keys.map((k) => (k === quoteVault ? vaultChange : k === buybackAta ? 161 : 0));
+    const sig = (side === "buy" ? "7" : "8").repeat(87);
+    const rpc = new Proxy({}, { get: (_, method: string) => () => ({ send: async () => {
+      if (method === "getSignaturesForAddress") return [{ signature: sig, blockTime: BigInt(Math.floor(start / 1000)), memo: `[22] caltab:${id}`, err: null }];
+      if (method === "getTransaction") return { blockTime: BigInt(Math.floor(start / 1000)), meta: { err: null, preBalances: keys.map(() => 0), postBalances: post, logMessages: [] }, transaction: [getBase64EncodedWireTransaction(tx), "base64"] };
+      throw new Error(`unexpected ${method}`);
+    } }) }) as never;
+    await tick(rows, rpc, mainnetVenue(venue), Math.floor(start / 1000) + 30, true, null, "mainnet");
+    const fill = rows.get(id)!.fill!;
+    assert.ok(fill, side);
+    // a buyer paid the vault plus the buyback share; a seller got the vault's outflow less it
+    assert.equal(fill.price, shown / 1e9 / 1000, side);
+    assert.equal(fill.fee, 161e-9);
+    assert.equal(fill.currency, "SOL");
   }
 });

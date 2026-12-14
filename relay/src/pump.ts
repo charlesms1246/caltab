@@ -1,12 +1,14 @@
 // pump.fun on devnet: buy and sell instructions for the bonding curve, and a reader for a coin's price.
 // Instructions are built by hand from the program's published layout, so no SDK is needed.
 // A row's units are tokens (6 decimals); limitSol is the all-in worst SOL per token, fee included.
-import { AccountRole, address, getAddressEncoder, getProgramDerivedAddress, type Address, type Instruction } from "@solana/kit";
+import { AccountRole, address, createNoopSigner, getAddressDecoder, getAddressEncoder, lamports, getProgramDerivedAddress, type Address, type Instruction } from "@solana/kit";
+import { getTransferSolInstruction } from "@solana-program/system";
 import type { Row } from "./order.ts";
 
-export type PumpMarket = { symbol: string; mint: string; program: string; pool: string; tokenProgram: string; creator: string };
+export type PumpMarket = { symbol: string; mint: string; program: string; pool: string; tokenProgram: string; creator: string; amm?: { baseVault: string; quoteVault: string } };
 // feeRecipient and buyback come from the program's global account; the relay reads them once into the venue file.
-export type PumpVenue = { feeRecipient: string; buyback: string; markets: PumpMarket[] };
+// ammBuyback is the owner of PumpSwap's buyback recipient, from its global config (the order names that owner's wrapped-SOL account); a coin on a PumpSwap pool also lists its vaults.
+export type PumpVenue = { feeRecipient: string; buyback: string; ammBuyback?: string; markets: PumpMarket[] };
 export const isPump = (v: object): v is PumpVenue => "feeRecipient" in v;
 
 export const CURVE = address("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P");
@@ -112,6 +114,77 @@ export async function curveInstruction(row: Row, venue: PumpVenue): Promise<Inst
 // What a row becomes: a buy first makes the token account if it is missing.
 export async function pumpOrder(row: Row, venue: PumpVenue): Promise<Instruction[]> {
   const market = venue.markets.find((m) => m.symbol === row.market)!;
+  if (market.program === AMM) return ammOrder(row, venue);
   const swap = await curveInstruction(row, venue);
   return row.side === "buy" ? [await createTokenAccountIdempotent(row.wallet, market.mint, market.tokenProgram), swap] : [swap];
+}
+
+// ---- PumpSwap: a coin that has left its curve trades on a pool, against wrapped SOL
+
+const WSOL = address("So11111111111111111111111111111111111111112");
+const TOKEN = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const AMM_FEE_PROGRAM = getAddressDecoder().decode(Uint8Array.from([12, 53, 255, 169, 5, 90, 142, 86, 141, 168, 247, 188, 7, 86, 21, 39, 76, 241, 201, 44, 164, 31, 64, 0, 156, 81, 106, 164, 20, 194, 124, 112]));
+const AMM_FEE_SEED = Uint8Array.from([12, 20, 222, 252, 130, 94, 198, 118, 148, 37, 8, 24, 187, 101, 64, 101, 244, 41, 141, 49, 86, 213, 113, 180, 212, 248, 9, 12, 24, 233, 168, 99]);
+const BUY_V2 = Buffer.from("b817ee6167c5d33d", "hex");
+const SELL_V2 = Buffer.from("5df6823ce7e940b2", "hex");
+
+// the user's wrapped-SOL account is opened for the order and closed after it, so no wrapped SOL is left behind
+export async function ammOrder(row: Row, venue: PumpVenue): Promise<Instruction[]> {
+  const market = venue.markets.find((m) => m.symbol === row.market)!;
+  if (!market.amm || !venue.ammBuyback) throw new Error(`no pool details for ${row.market}`);
+  const buy = row.side === "buy";
+  const w = (a: Address | string) => ({ address: address(a), role: AccountRole.WRITABLE });
+  const r = (a: Address | string) => ({ address: address(a), role: AccountRole.READONLY });
+  const wsol = await tokenAccount(row.wallet, WSOL, TOKEN);
+  const bound = solBound(row);
+  const swap: Instruction = {
+    programAddress: AMM,
+    accounts: [
+      w(market.pool),
+      { address: address(row.wallet), role: AccountRole.WRITABLE_SIGNER },
+      r(await pda(AMM, ["global_config"])),
+      r(market.mint),
+      r(WSOL),
+      w(await tokenAccount(row.wallet, market.mint, market.tokenProgram)),
+      w(wsol),
+      w(market.amm.baseVault),
+      w(market.amm.quoteVault),
+      r(market.tokenProgram),
+      r(TOKEN),
+      r(SYSTEM),
+      w(await pda(AMM, ["user_volume_accumulator", enc.encode(address(row.wallet))])),
+      r(await pda(AMM_FEE_PROGRAM, ["fee_config", AMM_FEE_SEED])),
+      w(await tokenAccount(venue.ammBuyback, WSOL, TOKEN)),
+      r(await pda(AMM, ["__event_authority"])),
+      r(AMM),
+    ] as Instruction["accounts"],
+    data: (() => {
+      const d = Buffer.alloc(24);
+      (buy ? BUY_V2 : SELL_V2).copy(d);
+      d.writeBigUInt64LE(scale(row.units, 6)!, 8);
+      d.writeBigUInt64LE(bound, 16);
+      return d;
+    })(),
+  };
+  const wrap: Instruction[] = buy
+    ? [
+        // the most the buy may cost goes in as wrapped SOL; closing the account afterwards returns what was not spent
+        getTransferSolInstruction({ source: createNoopSigner(address(row.wallet)), destination: address(wsol), amount: lamports(bound) }),
+        { programAddress: TOKEN, accounts: [w(wsol)], data: Uint8Array.of(17) } as Instruction,
+      ]
+    : [];
+  const close: Instruction = { programAddress: TOKEN, accounts: [w(wsol), w(row.wallet), { address: address(row.wallet), role: AccountRole.READONLY_SIGNER }], data: Uint8Array.of(9) };
+  return [
+    await createTokenAccountIdempotent(row.wallet, WSOL, TOKEN),
+    ...wrap,
+    ...(buy ? [await createTokenAccountIdempotent(row.wallet, market.mint, market.tokenProgram)] : []),
+    swap,
+    close,
+  ];
+}
+
+// The one order instruction of a pump.fun row, whichever program its coin trades on.
+export async function swapInstruction(row: Row, venue: PumpVenue): Promise<Instruction> {
+  const market = venue.markets.find((m) => m.symbol === row.market)!;
+  return market.program === AMM ? (await ammOrder(row, venue)).find((i) => i.programAddress === AMM)! : curveInstruction(row, venue);
 }

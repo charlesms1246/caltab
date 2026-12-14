@@ -50,3 +50,32 @@ test("a coin limit that JavaScript prints as 4.205e-7 goes from the PUT to the r
     server.close();
   }
 });
+
+test("the receipt (audit) of a filled pump row matches the transaction that landed, and a changed row does not", async () => {
+  const { buildTransaction } = await import("../src/order.ts");
+  const { getBase64EncodedWireTransaction } = await import("@solana/kit");
+  let landed = "";
+  const rpc = { getTransaction: () => ({ send: async () => ({ blockTime: 1_800_000_000n, meta: { err: null }, transaction: [landed, "base64"] }) }) } as never;
+  const server = relay(token, async () => ({ markets: [] }), { testVenue: phoenix, pump, rpc, blockhash: async () => life, publicUrl: "https://relay.example" }).listen(0);
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const auth = { authorization: `Bearer ${token}` };
+  try {
+    const now = Date.now();
+    const id = "0123456789ab";
+    const put = await fetch(`${base}/v1/rows/${id}`, { method: "PUT", headers: auth, body: JSON.stringify({ wallet, market: "DEMO", side: "buy", units: 1000, limitPrice: 4.205e-7, notBefore: now + 60_000, notAfter: now + 660_000, mode: "sign", reduceOnly: false }) });
+    assert.equal(put.status, 200);
+    const row = server.rows.get(id)!;
+    landed = getBase64EncodedWireTransaction(await buildTransaction(row, pump, life));
+    server.rows.save(id, "pending", { status: "filled", fill: { price: 4e-9, units: 1000, fee: 0, currency: "SOL", signature: "5".repeat(87), time: 1 } } as never, row.v, row.tenant);
+    const audit: any = await (await fetch(`${base}/v1/rows/${id}/audit`, { headers: auth })).json();
+    assert.equal(audit.matches, true);
+    assert.equal(audit.memo, `caltab:${id}`);
+    assert.deepEqual([audit.order.market, audit.order.side, audit.order.units, audit.order.currency], ["DEMO", "buy", 1000, "SOL"]);
+    assert.equal(audit.order.limitPrice, 4.205e-9); // the worst SOL price the transaction itself allows
+    // another amount landed: the receipt says it is not this row's order
+    landed = getBase64EncodedWireTransaction(await buildTransaction({ ...row, units: "2000" }, pump, life));
+    assert.equal(((await (await fetch(`${base}/v1/rows/${id}/audit`, { headers: auth })).json()) as any).matches, false);
+  } finally {
+    server.close();
+  }
+});

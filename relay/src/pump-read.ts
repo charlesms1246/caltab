@@ -1,7 +1,7 @@
 // The live side of pump.fun: a coin's pool and price, read through the relay's own RPC.
 // Kept apart from the builders, which the browser bundles also import.
-import { address, getAddressDecoder, type Rpc as R, type SolanaRpcApi } from "@solana/kit";
-import { AMM, bondingCurve, CURVE, GLOBAL } from "./pump.ts";
+import { address, getAddressDecoder, getProgramDerivedAddress, type Rpc as R, type SolanaRpcApi } from "@solana/kit";
+import { AMM, bondingCurve, CURVE, GLOBAL, type PumpMarket } from "./pump.ts";
 
 const dec = getAddressDecoder();
 
@@ -23,15 +23,14 @@ async function reserves(rpc: Rpc, mint: string): Promise<Reserves | null> {
     // virtual reserves, so the quote prices the curve the way the program does
     return { token: c.data.readBigUInt64LE(8), sol: c.data.readBigUInt64LE(16), feeBps: g.readBigUInt64LE(105) + g.readBigUInt64LE(154), pool: curve, program: CURVE };
   }
-  // graduated coin: its pool by base mint, priced on the two vaults' balances
-  const pools = await rpc
-    .getProgramAccounts(AMM, { encoding: "base64", filters: [{ dataSize: 301n }, { memcmp: { offset: 43n, bytes: mint as never, encoding: "base58" } }] })
-    .send();
-  const first = (pools as unknown as { pubkey: string; account: { data: [string, string] } }[])[0];
-  if (!first) return null;
-  const p = Buffer.from(first.account.data[0], "base64");
-  const bal = async (offset: number) => BigInt((await rpc.getTokenAccountBalance(dec.decode(p.subarray(offset, offset + 32))).send()).value.amount);
-  return { token: await bal(139), sol: await bal(171), feeBps: 125n, pool: first.pubkey, program: AMM };
+  // off its curve: its PumpSwap pool, priced on the two vaults' balances and the pool's virtual SOL
+  const found = await ammPool(rpc, mint);
+  if (!found) return null;
+  const [config] = await getProgramDerivedAddress({ programAddress: AMM, seeds: [Buffer.from("global_config")] });
+  const g = (await account(rpc, config))!.data;
+  const base = BigInt((await rpc.getTokenAccountBalance(address(found.baseVault)).send()).value.amount);
+  // liquidity provider, protocol and creator fees, in basis points
+  return { token: base, sol: found.sol + found.virtualSol, feeBps: g.readBigUInt64LE(40) + g.readBigUInt64LE(48) + g.readBigUInt64LE(313), pool: found.pool, program: AMM };
 }
 
 // SOL per whole token (6 decimals) from the pool, or null when the coin has no pool
@@ -78,10 +77,31 @@ export async function liveCoin(rpc: Rpc, mint: string) {
   return { creator: dec.decode(c.data.subarray(49, 81)), complete: c.data[48] === 1 };
 }
 
+const WSOL = "So11111111111111111111111111111111111111112";
+
+// The pool a coin trades on after it leaves its curve: the one against wrapped SOL with the most SOL in it, or null.
+export async function ammPool(rpc: Rpc, mint: string) {
+  const found = (await rpc
+    .getProgramAccounts(AMM, { encoding: "base64", filters: [{ memcmp: { offset: 43n, bytes: mint as never, encoding: "base58" } }, { memcmp: { offset: 75n, bytes: WSOL as never, encoding: "base58" } }] })
+    .send()) as unknown as { pubkey: string; account: { data: [string, string] } }[];
+  let best: { pool: string; baseVault: string; quoteVault: string; sol: bigint; virtualSol: bigint } | null = null;
+  for (const f of found) {
+    const d = Buffer.from(f.account.data[0], "base64");
+    const quoteVault = dec.decode(d.subarray(171, 203));
+    const sol = BigInt((await rpc.getTokenAccountBalance(address(quoteVault)).send()).value.amount);
+    // the pool's own virtual SOL (a signed 128-bit number; the low half is all that is ever used)
+    if (!best || sol > best.sol) best = { pool: f.pubkey, baseVault: dec.decode(d.subarray(139, 171)), quoteVault, sol, virtualSol: d.length >= 261 ? d.readBigInt64LE(245) : 0n };
+  }
+  return best;
+}
+
 // A coin named by its mint alone: its curve gives the creator, its mint account gives the token program.
-// Null unless the coin is still on its bonding curve.
-export async function resolveCoin(rpc: Rpc, mint: string, symbol = mint) {
+// On its bonding curve, or else on a PumpSwap pool; null if it has neither.
+export async function resolveCoin(rpc: Rpc, mint: string, symbol = mint): Promise<PumpMarket | null> {
   const [curve, token] = await Promise.all([liveCoin(rpc, mint), account(rpc, mint)]);
-  if (!curve || curve.complete || !token) return null;
-  return { symbol, mint, program: CURVE as string, pool: await bondingCurve(mint), tokenProgram: token.owner, creator: curve.creator };
+  if (!token) return null;
+  if (curve && !curve.complete) return { symbol, mint, program: CURVE as string, pool: await bondingCurve(mint), tokenProgram: token.owner, creator: curve.creator };
+  // off its curve: PumpSwap, if there is a pool against SOL
+  const pool = await ammPool(rpc, mint);
+  return pool ? { symbol, mint, program: AMM as string, pool: pool.pool, tokenProgram: token.owner, creator: "", amm: { baseVault: pool.baseVault, quoteVault: pool.quoteVault } } : null;
 }
