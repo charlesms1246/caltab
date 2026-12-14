@@ -51,17 +51,29 @@ export async function perUsd(fiat: string): Promise<number | null> {
   return to.value / usd.value;
 }
 
-/** Percent change of the token's USD price over the last seven days, from its deepest pool; null if unknown. */
+/**
+ * Percent change of the token's USD price over the last seven days: CoinGecko's own price history when
+ * the token has a coin page, else the first of its top pools with a week of daily closes; null if unknown.
+ */
 export async function weekChange(mint: string): Promise<number | null> {
   if (!MINT.test(mint)) return null;
-  const pools = await get(`/onchain/networks/solana/tokens/${mint}/pools?page=1`, 6 * 3600_000);
-  const pool = String(pools?.data?.[0]?.id ?? "").replace(/^solana_/, "");
-  if (!MINT.test(pool)) return null;
-  const body = await get(`/onchain/networks/solana/pools/${pool}/ohlcv/day?limit=8&currency=usd&token=${mint}`, 600_000);
-  const list: number[][] = body?.data?.attributes?.ohlcv_list ?? [];
-  const [now, before] = [list[0], list.find((c) => c[0] <= (list[0]?.[0] ?? 0) - 7 * DAY)];
-  const [a, b] = [positive(now?.[4]), positive(before?.[4])];
-  return a && b ? (a / b - 1) * 100 : null;
+  const id = (await get(`/onchain/networks/solana/tokens/${mint}/info`, 6 * 3600_000).catch(() => null))?.data?.attributes?.coingecko_coin_id;
+  if (typeof id === "string" && /^[a-z0-9-]+$/.test(id)) {
+    const p: number[][] = (await get(`/coins/${id}/market_chart?vs_currency=usd&days=7&interval=daily`, 600_000).catch(() => null))?.prices ?? [];
+    const [a, b] = [positive(p.at(-1)?.[1]), positive(p[0]?.[1])];
+    if (a && b && p.at(-1)![0] - p[0][0] >= 6.5 * DAY * 1000) return (a / b - 1) * 100;
+  }
+  const pools = (await get(`/onchain/networks/solana/tokens/${mint}/pools?page=1`, 6 * 3600_000))?.data ?? [];
+  for (const entry of pools.slice(0, 3)) {
+    const pool = String(entry?.id ?? "").replace(/^solana_/, "");
+    if (!MINT.test(pool)) continue;
+    const body = await get(`/onchain/networks/solana/pools/${pool}/ohlcv/day?limit=8&currency=usd&token=${mint}`, 600_000).catch(() => null);
+    const list: number[][] = body?.data?.attributes?.ohlcv_list ?? [];
+    const [now, before] = [list[0], list.find((c) => c[0] <= (list[0]?.[0] ?? 0) - 7 * DAY)];
+    const [a, b] = [positive(now?.[4]), positive(before?.[4])];
+    if (a && b) return (a / b - 1) * 100;
+  }
+  return null;
 }
 
 export type Priced = { symbol: string; mint: string; amount: number; usd: number | null; weekPct: number | null; source: string };

@@ -41,3 +41,11 @@ test("values in the user's currency; unpriced ones are listed but not totalled",
   await assert.rejects(inFiat([], "eth"), /rate for ETH/);
   assert.ok(asked.every((u) => u.startsWith("https://pro-api.coingecko.com/api/v3/")));
 });
+
+test("week change prefers CoinGecko's own history when the token has a coin page", async () => {
+  const before = globalThis.fetch;
+  globalThis.fetch = (async (url: string) =>
+    new Response(JSON.stringify(url.includes("/info") ? { data: { attributes: { coingecko_coin_id: "wrapped-solana" } } } : { prices: [[0, 100], [7 * 86_400_000, 110]] }))) as typeof fetch;
+  assert.equal(Math.round((await weekChange("Week1111111111111111111111111111111111111111"))!), 10);
+  globalThis.fetch = before;
+});
