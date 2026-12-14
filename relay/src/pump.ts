@@ -18,8 +18,9 @@ const FEE_PROGRAM = address("pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ");
 const ATA = address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const SYSTEM = address("11111111111111111111111111111111");
 const FEE_CONFIG_SEED = Uint8Array.from([1, 86, 224, 246, 147, 102, 90, 207, 68, 219, 21, 104, 191, 23, 91, 170, 81, 137, 203, 151, 245, 210, 255, 59, 101, 93, 43, 182, 253, 109, 24, 176]);
-const BUY = Buffer.from("66063d1201daebea", "hex");
-const SELL = Buffer.from("33e685a4017f83ad", "hex");
+// instruction tags as hex: the signing page loads this module in a browser, where Buffer does not exist at load time
+const BUY = "66063d1201daebea";
+const SELL = "33e685a4017f83ad";
 const enc = getAddressEncoder();
 const text = (s: string) => Buffer.from(s);
 
@@ -105,7 +106,7 @@ export async function curveInstruction(row: Row, venue: PumpVenue): Promise<Inst
   // buy: token program, then the creator vault; sell: the other way round
   const middle = buy ? [r(market.tokenProgram), creatorVault] : [creatorVault, r(market.tokenProgram)];
   const data = Buffer.alloc(buy ? 25 : 24);
-  (buy ? BUY : SELL).copy(data);
+  data.write(buy ? BUY : SELL, "hex");
   data.writeBigUInt64LE(scale(row.units, 6)!, 8);
   data.writeBigUInt64LE(solBound(row), 16);
   return { programAddress: CURVE, accounts: [...head, ...middle, ...tail] as Instruction["accounts"], data };
@@ -125,8 +126,8 @@ const WSOL = address("So11111111111111111111111111111111111111112");
 const TOKEN = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const AMM_FEE_PROGRAM = getAddressDecoder().decode(Uint8Array.from([12, 53, 255, 169, 5, 90, 142, 86, 141, 168, 247, 188, 7, 86, 21, 39, 76, 241, 201, 44, 164, 31, 64, 0, 156, 81, 106, 164, 20, 194, 124, 112]));
 const AMM_FEE_SEED = Uint8Array.from([12, 20, 222, 252, 130, 94, 198, 118, 148, 37, 8, 24, 187, 101, 64, 101, 244, 41, 141, 49, 86, 213, 113, 180, 212, 248, 9, 12, 24, 233, 168, 99]);
-const BUY_V2 = Buffer.from("b817ee6167c5d33d", "hex");
-const SELL_V2 = Buffer.from("5df6823ce7e940b2", "hex");
+const BUY_V2 = "b817ee6167c5d33d";
+const SELL_V2 = "5df6823ce7e940b2";
 
 // the user's wrapped-SOL account is opened for the order and closed after it, so no wrapped SOL is left behind
 export async function ammOrder(row: Row, venue: PumpVenue): Promise<Instruction[]> {
@@ -160,7 +161,7 @@ export async function ammOrder(row: Row, venue: PumpVenue): Promise<Instruction[
     ] as Instruction["accounts"],
     data: (() => {
       const d = Buffer.alloc(24);
-      (buy ? BUY_V2 : SELL_V2).copy(d);
+      d.write(buy ? BUY_V2 : SELL_V2, "hex");
       d.writeBigUInt64LE(scale(row.units, 6)!, 8);
       d.writeBigUInt64LE(bound, 16);
       return d;
