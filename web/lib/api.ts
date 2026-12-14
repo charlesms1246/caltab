@@ -171,11 +171,8 @@ function sample(): CaltabApi {
   let sharing = false;
   let settings: Settings = { positions: "testnet", shareModelValues: false };
   const row = (id: string, side: Row["side"], units: number, limitPrice: number, from: number, status: string, mode: Row["mode"] = "sign"): Row => ({
-    id, market: "SOL", side, units, limitPrice, notBefore: at(from), notAfter: at(from + 0.5), mode, status, link: "",
+    id, market: "PULSE", side, units, limitPrice, notBefore: at(from), notAfter: at(from + 0.5), mode, status, link: "",
   });
-  const market = (mark: number, funding: number): Market => ({ status: "active", mark, index: mark, fundingRatePct: funding, fundingIntervalSeconds: 3600, nextFundingTime: Date.now() + 1_500_000 });
-  // prices that wander a little from one refresh to the next
-  const drift = (base: number, k: number) => Math.round(base * (1 + Math.sin(Date.now() / (9000 * k)) / 200) * 100) / 100;
   const nothing: Private = { url: "", note: "A private address appears here once you sign in to the hosted service." };
   const made: CaltabApi = {
     sample: true,
@@ -200,11 +197,10 @@ function sample(): CaltabApi {
       return { wallet: "", network, fiat, rows, total: (325 + 0.396) * rate, attribution: "Data by CoinGecko" };
     },
     rows: async () => [
-      { ...row("000000000001", "sell", 2, 59.5, 1, "pending"), surface: "notion" },
-      { ...row("000000000002", "buy", 0.1, 60.82, -2, "filled"), surface: "sheet", fill: { price: 60.71, units: 0.1, fee: 0.002, signature: "sample", time: at(-1.9) } },
-      { ...row("000000000003", "buy", 0.1, 58, -5, "missed", "presigned"), surface: "calendar", pyth: true },
-      { ...row("000000000004", "sell", 0.5, 58, 0, "signed", "tap"), surface: "quick" },
-      { ...row("000000000009", "buy", 0.2, 61, -3, "filled"), surface: "agent", fill: { price: 59.5, units: 0.2, fee: 0, signature: "sample", time: at(-2.9) } },
+      { ...row("000000000001", "sell", 500_000, 3.2e-7, 1, "pending"), surface: "notion" },
+      { ...row("000000000002", "buy", 1_200_000, 3.4e-7, -2, "filled"), surface: "sheet", fill: { price: 2.4e-9, units: 1_200_000, fee: 0.000029, signature: "sample", time: at(-1.9), currency: "SOL" } },
+      { ...row("000000000003", "buy", 3_000_000, 3.3e-7, -5, "missed"), surface: "calendar" },
+      { ...row("000000000009", "buy", 3_000_000, 3.4e-7, -3, "filled"), surface: "dashboard", fill: { price: 2.5e-9, units: 3_000_000, fee: 0.000075, signature: "sample", time: at(-2.9), currency: "SOL" } },
     ],
     history: async (markets) =>
       Object.fromEntries(
@@ -223,13 +219,14 @@ function sample(): CaltabApi {
     telegramCode: async () => ({ code: "", url: "" }),
     unlinkTelegram: async () => {},
     state: async () => {
-      const [sol, btc] = [drift(60.4, 1), drift(97_250, 2)];
-      return { asOf: Date.now(), markets: { SOL: market(sol, 0.0011), BTC: market(btc, 0.0008), ETH: market(drift(3410, 3), -0.0004) }, account: { positions: [{ market: "SOL", size: 0.1, entry: 60.71, mark: sol, unrealizedPnl: (sol - 60.71) * 0.1, liquidationPrice: null }] } };
+      // sample coins, priced as the live ones are: in dollars, with pump.fun's fee
+      const coin = (mark: number): Market => ({ status: "active", mark, index: null, fundingRatePct: null, fundingIntervalSeconds: null, nextFundingTime: null, venue: "pump", takerFee: 0.01, tickSizeUsd: 10 ** (Math.floor(Math.log10(mark)) - 3), lotSize: 1 });
+      return { asOf: Date.now(), markets: { PULSE: coin(3.3e-7), FROGCAT: coin(1.8e-8) }, account: null };
     },
     events: async () => [
-      { at: at(0), kind: "draft", ref: "000000000001", text: "Drafted from a Notion line: sell 2 SOL" },
-      { at: at(-1.9), kind: "fill", ref: "000000000002", text: "Filled: buy 0.1 SOL" },
-      { at: at(-4.5), kind: "miss", ref: "000000000003", text: "Missed: the price stayed past the limit" },
+      { at: at(0), kind: "draft", ref: "000000000001", text: "Drafted from a Notion row: sell 500,000 PULSE" },
+      { at: at(-1.9), kind: "fill", ref: "000000000002", text: "Filled: buy 1,200,000 PULSE" },
+      { at: at(-4.5), kind: "miss", ref: "000000000003", text: "Missed: the window closed before it was signed" },
     ],
     connections: async () => connections,
     connect: async ({ kind, ref }) => void (connections = [...connections, connection(crypto.randomUUID().slice(-12), kind, ref, "pending")]),
@@ -244,7 +241,7 @@ function sample(): CaltabApi {
     limits: async () => ({ policy, today: { day: "2026-12-08", totalUsd: 119, markets: { SOL: 119 } } }),
     saveLimits: async (next) => void (policy = next),
     watches: async () => [
-      { id: "000000000005", market: "SOL", condition: "price_below", value: 55, paused: false, lastFired: null },
+      { id: "000000000005", market: "PULSE", condition: "price_below", value: 3e-7, paused: false, lastFired: null },
       { id: "000000000006", market: "BTC", condition: "funding_above", value: 0.01, paused: true, lastFired: at(-30) },
     ],
     settings: async () => settings,
