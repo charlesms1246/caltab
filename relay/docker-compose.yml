@@ -18,7 +18,7 @@ services:
       KEEPER_ADDRESS: ${KEEPER_ADDRESS:-}
       DUTY_PROGRAM: ${DUTY_PROGRAM:-}
       KEEPER_PAYOUT_LAMPORTS: ${KEEPER_PAYOUT_LAMPORTS:-}
-      # only for an AI agent's tools (the mcp/ server): a second token and its limits
+      # only for an AI agent's tools: a second token and its limits
       RELAY_AGENT_TOKEN: ${RELAY_AGENT_TOKEN:-}
       AGENT_WALLET: ${AGENT_WALLET:-}
       AGENT_MAX_NOTIONAL_USD: ${AGENT_MAX_NOTIONAL_USD:-}

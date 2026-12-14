@@ -15,13 +15,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
-      matrix: { dir: [relay, worker, excel, mcp] }
+      matrix: { dir: [relay, worker] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: if [ "${{ matrix.dir }}" = mcp ]; then (cd ../relay && npm ci); fi
-        working-directory: ${{ matrix.dir }}
       - run: if [ -f package-lock.json ]; then npm ci; fi
         working-directory: ${{ matrix.dir }}
       - run: npm test

@@ -190,11 +190,6 @@ function Account() {
       </div>
       <Separator />
       <div className={row}>
-        <span>Your AI&apos;s access</span>
-        <Confirm ask="Disconnect your AI everywhere?" yes="Disconnect" onYes={() => source.rotate("mcp").catch(failed)} variant="outline" size="sm">Disconnect</Confirm>
-      </div>
-      <Separator />
-      <div className={row}>
         <span>Your data</span>
         <Confirm ask="Disconnect everything and delete your data?" yes="Delete" onYes={() => source.deleteData().then((gone) => (saveName(address, ""), setDone(gone)), failed)} variant="destructive" size="sm">Delete</Confirm>
       </div>

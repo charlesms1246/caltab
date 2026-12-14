@@ -12,13 +12,13 @@ import { cn } from "@/lib/utils";
 // set at build time once the hosted service can take new users
 const SERVICE_ACCOUNT = process.env.NEXT_PUBLIC_SERVICE_ACCOUNT_EMAIL;
 
-const TOOLS = { sheets: "Sheets", excel: "Excel", notion: "Notion", calendar: "Calendar", ai: "AI" } as const;
+const TOOLS = { sheets: "Sheets", notion: "Notion", calendar: "Calendar" } as const;
 type Tool = keyof typeof TOOLS;
 
 const PRESETS: [string, Tool[]][] = [
   ["Notion alone", ["notion"]],
-  ["Sheets + your AI", ["sheets", "ai"]],
-  ["Sheets + Notion + your AI", ["sheets", "notion", "ai"]],
+  ["Sheets + Calendar", ["sheets", "calendar"]],
+  ["Sheets + Notion", ["sheets", "notion"]],
 ];
 
 function Share() {
@@ -29,13 +29,11 @@ function Share() {
 function note(has: (t: Tool) => boolean, count: number) {
   if (has("notion") && count === 1) return "Notion alone is a complete Caltab: prices, holdings and orders.";
   if (has("calendar") && !has("sheets") && !has("notion")) return "Calendar works beside a Google Sheet or a Notion page: add one of them.";
-  if (has("ai") && has("sheets") && has("notion")) return "Keep your model in Sheets and talk to your AI where you already do: it drafts and watches orders through Caltab, and you sign.";
-  if (has("ai") && !has("calendar")) return "Your AI can schedule orders itself, so Calendar is optional.";
   return "";
 }
 
 export function SetupChooser() {
-  const [chosen, setChosen] = useState<Tool[]>(["sheets", "ai"]);
+  const [chosen, setChosen] = useState<Tool[]>(["sheets", "calendar"]);
   const has = (t: Tool) => chosen.includes(t);
 
   const connect = [
@@ -48,7 +46,6 @@ export function SetupChooser() {
     has("calendar") && <p key="calendar"><b className="text-foreground">Calendar:</b> share it with the same account and add an event titled &quot;Caltab code X&quot; to it, with your code.</p>,
     (has("sheets") || has("calendar")) && <Share key="share" />,
     has("notion") && <p key="notion"><b className="text-foreground">Notion:</b> share one page with Caltab and add the line &quot;Caltab code X&quot; to it. It builds the databases there.</p>,
-    has("excel") && <p key="excel"><b className="text-foreground">Excel:</b> add Caltab to your workbook with <a href="/excel/manifest.xml" className={link}>its add-in manifest</a>.</p>,
   ].filter(Boolean);
 
   const steps: { title: string; body: React.ReactNode }[] = [
@@ -65,7 +62,6 @@ export function SetupChooser() {
           ),
         }]
       : []),
-    ...(has("ai") ? [{ title: "Add the connector to your AI", body: <p>Add the address from your dashboard to Claude or another assistant that takes MCP connectors. It reads, drafts and watches. It never signs.</p> }] : []),
     { title: "Order, then sign", body: <p>Write or ask for an order, check the numbers and sign it in your wallet. Everything else is set from <Link href="/app" className={link}>one dashboard</Link>.</p> },
   ];
 

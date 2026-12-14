@@ -114,13 +114,11 @@ export interface CaltabApi {
   unwatchMandate(address: string): Promise<void>;
   settings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;
-  /** the AI connector address, where the deployment has one */
-  connector(): Promise<{ url: string | null }>;
   agent(): Promise<AgentLimits>;
   saveAgent(agent: AgentLimits): Promise<void>;
   quickPage(): Promise<Private>;
   calendarFeed(): Promise<Private>;
-  rotate(which: "ics" | "quick" | "mcp" | "feed"): Promise<void>;
+  rotate(which: "ics" | "quick" | "feed"): Promise<void>;
   deleteData(): Promise<Deleted>;
 }
 
@@ -173,7 +171,6 @@ const live: CaltabApi = {
   unwatchMandate: (address) => done(`/mandates/${address}`, "DELETE"),
   settings: () => call("/settings"),
   saveSettings: (settings) => done("/settings", "PUT", settings),
-  connector: () => call("/mcp"),
   agent: async () => (await call<{ agent: AgentLimits }>("/agent")).agent,
   saveAgent: (agent) => done("/agent", "PUT", agent),
   quickPage: () => call("/quick"),
@@ -285,7 +282,6 @@ function sample(): CaltabApi {
     },
     settings: async () => settings,
     saveSettings: async (next) => void (settings = next),
-    connector: async () => ({ url: null }),
     agent: async () => agent,
     saveAgent: async (next) => void (agent = next),
     quickPage: async () => nothing,

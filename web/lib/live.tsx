@@ -33,7 +33,6 @@ export const useMandates = () => useRead("mandates", (s) => s.mandates(), 30_000
 export const useSettings = () => useRead("settings", (s) => s.settings());
 export const useAgent = () => useRead("agent", (s) => s.agent());
 export const useTokens = () => useRead("tokens", (s) => s.tokens());
-export const useConnector = () => useRead("connector", (s) => s.connector());
 export const useFeed = () => useRead("ics", (s) => s.calendarFeed());
 export const useQuickPage = () => useRead("quick", (s) => s.quickPage());
 export const useHistory = (markets: string[]) => useRead(markets.length ? `history:${markets.join(",")}` : null, (s) => s.history(markets), 300_000);
