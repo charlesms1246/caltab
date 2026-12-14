@@ -18,6 +18,7 @@ import { readDuty } from "./duty.ts";
 import { ONCE_LAMPORTS, onceAddress } from "./once.ts";
 import { orderInstruction, type Venue } from "./order.ts";
 import { curveInstruction } from "./pump.ts";
+import { liveCoin } from "./pump-read.ts";
 import type { rowStore, Stored } from "./rows.ts";
 import { TAP_SECONDS } from "./quick.ts";
 import { sendIfSimulates } from "./send.ts";
@@ -107,7 +108,8 @@ export async function findFill(row: Stored, rpc: Rpc<SolanaRpcApi>, venue: Venue
       // window is opened and checked; one that is not this order's is remembered and not opened again.
       const time = Number(s.blockTime ?? 0);
       const wanted = s.memo ? s.memo.endsWith(`caltab:${row.id}`) : time >= row.notBefore - GRACE && time <= row.notAfter + GRACE;
-      const seen = `${row.tenant}:${row.id}:${row.v}:${s.signature}`;
+      // the coin's creator is part of the key: the same transaction may be this order's as built for another creator
+      const seen = `${row.tenant}:${row.id}:${row.v}:${row.coin?.creator ?? ""}:${s.signature}`;
       if (s.err || !wanted || others.has(seen)) continue;
       const fill = await readFill(rpc, s.signature, row, venue);
       if (fill) return { fill, complete: true };
@@ -122,8 +124,21 @@ export async function findFill(row: Stored, rpc: Rpc<SolanaRpcApi>, venue: Venue
 }
 
 async function scan(row: Stored, rpc: Rpc<SolanaRpcApi>, venue: Venue, over: boolean): Promise<Partial<Stored> | null> {
-  const { fill, complete } = await findFill(row, rpc, venue);
-  if (fill) return { status: "filled", fill };
+  let { fill, complete } = await findFill(row, rpc, venue);
+  // The coin's creator can change after a row was accepted. The order landed with whichever creator the page
+  // built it with, so try the coin as stored first, then as it is now; keep the one that matches.
+  let coin: Stored["coin"];
+  if (!fill && row.coin) {
+    const now = await liveCoin(rpc, row.coin.mint).catch(() => null);
+    if (now && now.creator !== row.coin.creator) {
+      const fresh = { ...row.coin, creator: now.creator };
+      const asNow = { ...row, coin: fresh };
+      const again = await findFill(asNow, rpc, withCoin(venue, asNow));
+      if (again.fill) [fill, complete, coin] = [again.fill, true, fresh];
+      else complete &&= again.complete;
+    }
+  }
+  if (fill) return { status: "filled", fill, ...(coin && { coin }) };
   if (!complete || !over) return null;
   // the row's run-once account exists only if one of its transactions ran
   const account = await onceAddress(row.wallet, row.id);

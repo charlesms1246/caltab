@@ -107,3 +107,79 @@ test("the devnet pass never looks up a mainnet row or marks it missed; the mainn
   assert.ok(mainnetCalls.includes("getSignaturesForAddress"), "the mainnet pass looked for the fill");
   assert.equal(rows.get("0123456789ab")!.status, "missed"); // nothing landed on mainnet, and only now is it called missed
 });
+
+test("the creator changes after accept: the fill is still read, whichever creator the order was built with", async () => {
+  const { buildTransaction } = await import("../src/order.ts");
+  const { bondingCurve } = await import("../src/pump.ts");
+  const { compileTransaction: _c, getBase64EncodedWireTransaction, getCompiledTransactionMessageDecoder } = await import("@solana/kit");
+  const other = (await generateKeyPairSigner()).address;
+  const coinA = { symbol: mint, mint, program: CURVE as string, pool: await bondingCurve(mint), tokenProgram: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", creator };
+  const coinB = { ...coinA, creator: other };
+
+  for (const [builtWith, label, id] of [[coinB, "built after the change", "0123456789ab"], [coinA, "built before the change", "0123456789ac"]] as const) {
+    const rows = rowStore(":memory:", "k".repeat(32), "https://relay.example", 2);
+    const start = Date.now();
+    const body = { wallet, market: mint, side: "buy", units: 1000, limitPrice: 4.1e-7, notBefore: start - 120_000, notAfter: start + 600_000, mode: "sign", reduceOnly: false, network: "mainnet" };
+    rows.put(id, body, phoenix, () => 0, undefined, false, {}, { venue: { ...main, markets: [coinA] }, solUsd: 100 });
+    const row = rows.get(id)!;
+    assert.equal(row.coin!.creator, creator);
+
+    // the order that landed, built with `builtWith`; the chain now says the creator is `other`
+    const tx = await buildTransaction(row, { ...main, markets: [builtWith] }, life);
+    const keys = getCompiledTransactionMessageDecoder().decode(tx.messageBytes).staticAccounts.map(String);
+    const pre = keys.map(() => 0);
+    const post = keys.map((k) => (k === coinA.pool ? 5000 : 0));
+    const sig = (id.endsWith("b") ? "5" : "6").repeat(87);
+    const rpc = new Proxy({}, {
+      get: (_, method: string) => (...args: any[]) => ({
+        send: async () => {
+          if (method === "getAccountInfo") {
+            const data = Buffer.alloc(206);
+            Buffer.from(getAddressEncoder().encode(address(other))).copy(data, 49);
+            return { value: { owner: CURVE, data: [data.toString("base64"), "base64"] } };
+          }
+          if (method === "getSignaturesForAddress") return [{ signature: sig, blockTime: BigInt(Math.floor(start / 1000)), memo: `[22] caltab:${id}`, err: null }];
+          if (method === "getTransaction") return { blockTime: BigInt(Math.floor(start / 1000)), meta: { err: null, preBalances: pre, postBalances: post, logMessages: [] }, transaction: [getBase64EncodedWireTransaction(tx), "base64"] };
+          throw new Error(`unexpected ${method}`);
+        },
+      }),
+    }) as never;
+
+    await tick(rows, rpc, mainnetVenue(main), Math.floor(start / 1000) + 30, true, null, "mainnet");
+    const after = rows.get(id)!;
+    assert.equal(after.status, "filled", label);
+    assert.equal(after.fill!.price, 5e-9, label); // 5000 lamports over 1000 tokens
+    assert.equal(after.fill!.currency, "SOL");
+    assert.ok(!after.fill!.url!.includes("cluster"), "a mainnet explorer link"); 
+    // the row keeps the coin its fill was read against
+    assert.equal(after.coin!.creator, builtWith.creator, label);
+  }
+});
+
+test("opening a mainnet row's page keeps the coin as the page builds it, even when the creator changed", async () => {
+  const other = (await generateKeyPairSigner()).address;
+  const base = chain([]) as any;
+  let creatorNow = creator;
+  // the chain is the usual fake, except the curve names whoever is creator right now
+  const rpc = new Proxy({}, { get: (_, m: string) => (...a: any[]) => ({ send: async () => {
+    if (m === "getAccountInfo" && String(a[0]) !== mint) {
+      const d = Buffer.alloc(206);
+      Buffer.from(getAddressEncoder().encode(address(creatorNow))).copy(d, 49);
+      return { value: { owner: CURVE, data: [d.toString("base64"), "base64"] } };
+    }
+    return base[m](...a).send();
+  } }) }) as never;
+  const live = relay(token, async () => ({ markets: [] }), { testVenue: phoenix, pumpMainnet: main, mainnetRpc: rpc, publicUrl: "https://relay.example" }).listen(0);
+  const at = `http://127.0.0.1:${(live.address() as any).port}`;
+  try {
+    const ok = await put(at, "0123456789ad", {});
+    assert.equal(ok.status, 200, ok.body.error);
+    assert.equal(live.rows.get("0123456789ad")!.coin!.creator, creator);
+    creatorNow = other; // the creator changes after the row was accepted
+    const html = await (await fetch(`${at}/r/0123456789ad?k=${new URL(ok.body.link).searchParams.get("k")}`)).text();
+    assert.doesNotMatch(html, /Do not sign/);
+    assert.equal(live.rows.get("0123456789ad")!.coin!.creator, other, "the row now holds the coin the page built");
+  } finally {
+    live.close();
+  }
+});

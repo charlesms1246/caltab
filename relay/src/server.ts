@@ -235,6 +235,8 @@ export function relay(
         listed!.creator = live.creator;
         throw new RowError(409, "this coin's details changed since the order was made. We've refreshed them: open the link again");
       }
+      // what this page builds is what the wallet will sign, so the row keeps the coin as it was built: its fill is read against that
+      if (onMain && JSON.stringify(row.coin) !== JSON.stringify(live)) rows.save(row.id, row.status, { coin: live as PumpMarket }, row.v, row.tenant);
       coin = onMain ? { ...pumpMainnet!, markets: [live as PumpMarket] } : pump!;
       tx = await buildTransaction(row, coin, lifetime);
       view = await describePump(tx, coin);
