@@ -22,8 +22,36 @@ async function sign(wallet: any, step: Step, bytes: Uint8Array) {
   else await call(`/sign/${id}`, { transaction, blockhash: step.blockhash, lastValidBlockHeight: step.lastValidBlockHeight });
 }
 
+// a sign-now order: the wallet signs the transaction the relay builds for the row (the one a phone wallet gets), and the relay sends it
+async function showOrder(step: Step, message: string) {
+  const out = document.getElementById("out");
+  document.getElementById("title").textContent = "Sign the order";
+  out.replaceChildren();
+  if (message) out.append(el("p", message));
+  const r = step.row;
+  out.append(table([["Market", r.market, r.market], ["Side", r.side, r.side], ["Units", String(r.units), String(r.units)], ["Wallet", r.wallet, r.wallet]]));
+  if (!wallets.length) out.append(el("p", "No wallet found here. Open this page in your wallet's browser, or on a computer with its extension."));
+  for (const wallet of wallets) {
+    const button = el("button", `Sign with ${wallet.name}`);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const built = await call(`/pay/${id}`, { account: r.wallet });
+        const wire = Uint8Array.from(atob(built.transaction), (c) => c.charCodeAt(0));
+        const [transaction] = await signAll(wallet, r.wallet, [wire.slice(1 + 64 * wire[0])]);
+        const sent = await call(`/sign/${id}`, { transaction, blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight });
+        out.replaceChildren(el("p", "Sent."), el("a", sent.signature, { href: `https://explorer.solana.com/tx/${sent.signature}?cluster=devnet` }));
+      } catch (e) {
+        await show((e as Error).message);
+      }
+    });
+    out.append(button);
+  }
+}
+
 async function show(message = "") {
   const step: Step = await call(`/sign/${id}/step`);
+  if (step.step === "order" && step.row.mode === "sign") return showOrder(step, message);
   const planned = await plan(step);
   const { title, lines, problems, bytes } = planned;
   const out = document.getElementById("out");

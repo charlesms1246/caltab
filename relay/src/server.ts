@@ -215,13 +215,13 @@ export function relay(
   };
 
   // Builds the row's transaction and reads it back.
-  async function prepare(id: string, k: string) {
+  async function prepare(id: string, k: string, given?: { blockhash: string; lastValidBlockHeight: bigint }) {
     const row = rows.open(id, k);
     // a mainnet row is built and read on mainnet; everything else on devnet
     const onMain = row.network === "mainnet";
     const reader = onMain ? mainnetRpc : rpc;
     const listed = onMain ? null : pump?.markets.find((m) => m.symbol === row.market);
-    const lifetime = onMain ? (await mainnetRpc.getLatestBlockhash().send()).value : blockhash ? await blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };
+    const lifetime = given ? (given as never) : onMain ? (await mainnetRpc.getLatestBlockhash().send()).value : blockhash ? await blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };
     let tx, view: any, problems: string[], coin: PumpVenue | null = null;
     if (onMain || listed) {
       if (onMain && !pumpMainnet) throw new RowError(409, "mainnet isn't open yet");
@@ -258,7 +258,7 @@ export function relay(
       : early ? "The window has not opened yet. Try again in a few seconds, or at the time above."
       : now > row.notAfter ? "The window is over."
       : "";
-    return { row, tx, view, problems, closed, coin };
+    return { row, tx, view, problems, closed, coin, lifetime };
   }
 
   // Solana Pay transaction request: GET names the app, POST returns the unsigned transaction.
@@ -269,12 +269,12 @@ export function relay(
     }
     if (method !== "POST") throw new RowError(405, "method not allowed");
     const { account } = (await json(req)) ?? {};
-    const { row, tx, problems, closed } = await prepare(id, k);
+    const { row, tx, problems, closed, lifetime } = await prepare(id, k);
     if (account !== row.wallet) throw new RowError(400, "this order is for another wallet");
     if (problems.length) throw new RowError(409, "transaction does not match the row");
     if (closed) throw new RowError(409, closed);
     if (!rows.offered(id, row.v, row.tenant)) throw new RowError(409, "the order changed while it was being prepared; open it again");
-    return { transaction: wire(tx), message: `Caltab ${row.side} ${row.units} ${row.market}. Includes a ${Number(ONCE_LAMPORTS) / 1e9} SOL deposit, returned from the order link after the window.` };
+    return { transaction: wire(tx), blockhash: lifetime.blockhash, lastValidBlockHeight: String(lifetime.lastValidBlockHeight), message: `Caltab ${row.side} ${row.units} ${row.market}. Includes a ${Number(ONCE_LAMPORTS) / 1e9} SOL deposit, returned from the order link after the window.` };
   }
 
   // The wallet hands back a pre-signed order. It is stored only if it is exactly this row's.
@@ -335,6 +335,9 @@ export function relay(
   async function nextStep(id: string, k: string) {
     const row = rows.open(id, k);
     if (row.network === "mainnet" ? !pumpMainnet : !(testVenue || pump) || !rpc) throw new RowError(409, "nothing to sign here");
+    // a sign-now order, while its window is open: the browser wallet signs what /pay builds
+    if (row.mode === "sign" && row.status === "pending" && Date.now() / 1000 < row.notAfter)
+      return { row: { ...row, signed: undefined, fill: undefined }, venue: testVenue ?? mainnetVenue(null), nonceAccount: await onceAddress(row.wallet, row.id), step: "order" as const };
     if (row.mode === "sign") return refundStep(row);
     const nonceAccount = await nonceAddress(row.wallet, row.id);
     const bond = row.mode === "bonded" && bonded ? { program: bonded.program, keeper: bonded.keeper, venue: bonded.venue, payout: row.duty?.payout ?? bonded.payout } : undefined;
@@ -400,11 +403,26 @@ export function relay(
     return { ...base, step: "refund" as const, lamports: String(lamports), blockhash: value.blockhash as string, lastValidBlockHeight: String(value.lastValidBlockHeight) };
   }
 
+  // The order the browser wallet signed: it must be exactly what /pay builds for this row, then it is sent after a simulation.
+  async function sendOrder(id: string, k: string, transaction: unknown, hash: unknown, lastValid: unknown) {
+    if (typeof transaction !== "string" || typeof hash !== "string" || !/^\d+$/.test(String(lastValid))) throw new RowError(400, "transaction, blockhash and lastValidBlockHeight are required");
+    const { row, tx, problems, closed } = await prepare(id, k, { blockhash: hash, lastValidBlockHeight: BigInt(String(lastValid)) });
+    if (problems.length) throw new RowError(409, "transaction does not match the row");
+    if (closed) throw new RowError(409, closed);
+    if (!(await signedBy(transaction, tx.messageBytes, row.wallet).catch(() => false))) throw new RowError(400, "not this row's order signed by its wallet");
+    if (!rows.offered(id, row.v, row.tenant)) throw new RowError(409, "the order changed while it was being prepared; open it again");
+    // the user's own wallet signed this; the relay only passes it on, to the network the row is on
+    const result = await sendIfSimulates(row.network === "mainnet" ? mainnetRpc : rpc!, transaction);
+    if (!result.sent) throw new RowError(409, "the network refused it in simulation");
+    return { signature: result.signature };
+  }
+
   // A signed nonce setup, cancel or deposit return comes back: it must be exactly what the page was given.
   async function submit(id: string, k: string, req: IncomingMessage) {
     const next = await nextStep(id, k);
-    if (next.step === "order" || next.step === "bond" || next.step === "done") throw new RowError(409, `nothing to submit, next is ${next.step}`);
     const { transaction, blockhash, lastValidBlockHeight } = (await json(req)) ?? {};
+    if (next.step === "order" && next.row.mode === "sign") return sendOrder(id, k, transaction, blockhash, lastValidBlockHeight);
+    if (next.step === "order" || next.step === "bond" || next.step === "done") throw new RowError(409, `nothing to submit, next is ${next.step}`);
     const good = async () => {
       const asked = { ...next, blockhash, lastValidBlockHeight };
       const expected = await stepTransaction(asked);
@@ -854,7 +872,7 @@ export function relay(
         }
         const { row, view, problems, closed, coin } = await prepare(id, k);
         const link = closed ? null : `solana:${encodeURIComponent(`${publicUrl}/pay/${id}?k=${k}`)}`;
-        const signUrl = (testVenue || pump) && rpc && (row.mode !== "sign" || Date.now() / 1000 >= row.notAfter + 60) ? `${publicUrl}/sign/${id}?k=${k}` : null;
+        const signUrl = (testVenue || pump) && rpc && (row.mode === "sign" ? !closed || Date.now() / 1000 >= row.notAfter + 60 : true) ? `${publicUrl}/sign/${id}?k=${k}` : null;
         res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         res.setHeader("x-frame-options", "DENY");
         // a pump.fun coin gets plain words: what you give, what you get (about), the worst case, the fee, the expiry
