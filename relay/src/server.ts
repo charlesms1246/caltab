@@ -1,4 +1,5 @@
 // Relay API. It holds no key; orders are Phoenix's format, odds are read only.
+import QRCode from "qrcode";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
@@ -41,7 +42,7 @@ import { poolPrice } from "./pump-read.ts";
 const PHOENIX = process.env.PHOENIX_API_URL || "https://perp-api.phoenix.trade";
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#0a0a0a"/><path d="M42 22a14 14 0 1 0 0 20" fill="none" stroke="#fff" stroke-width="7"/></svg>';
 const signShell = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Caltab signing</title>
-<style>${STYLE}</style><h1 id="title">Loading</h1><p>Testnet</p><div id="out" aria-live="polite"></div><script type="module" src="/sign.js"></script></html>`;
+<style>${STYLE}</style><h1 id="title">Loading</h1><p>Devnet</p><div id="out" aria-live="polite"></div><script type="module" src="/sign.js"></script></html>`;
 const quickShell = signShell.replace("Caltab signing", "Caltab quick trade").replace("/sign.js", "/quick.js");
 // served from here so no page asks another site for a font
 const FONT = readFileSync(new URL(import.meta.resolve("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")));
@@ -337,7 +338,10 @@ export function relay(
     if (row.network === "mainnet" ? !pumpMainnet : !(testVenue || pump) || !rpc) throw new RowError(409, "nothing to sign here");
     // a sign-now order, while its window is open: the browser wallet signs what /pay builds
     if (row.mode === "sign" && row.status === "pending" && Date.now() / 1000 < row.notAfter)
-      return { row: { ...row, signed: undefined, fill: undefined }, venue: testVenue ?? mainnetVenue(null), nonceAccount: await onceAddress(row.wallet, row.id), step: "order" as const };
+{
+      const payLink = `solana:${encodeURIComponent(`${publicUrl}/pay/${id}?k=${k}`)}`;
+      return { row: { ...row, signed: undefined, fill: undefined }, venue: testVenue ?? mainnetVenue(null), nonceAccount: await onceAddress(row.wallet, row.id), step: "order" as const, payLink, qr: await QRCode.toString(payLink, { type: "svg", margin: 1 }) };
+    }
     if (row.mode === "sign") return refundStep(row);
     const nonceAccount = await nonceAddress(row.wallet, row.id);
     const bond = row.mode === "bonded" && bonded ? { program: bonded.program, keeper: bonded.keeper, venue: bonded.venue, payout: row.duty?.payout ?? bonded.payout } : undefined;

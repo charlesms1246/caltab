@@ -43,6 +43,9 @@ export type Step = {
   blockhash?: string;
   lastValidBlockHeight?: string;
   lamports?: string;
+  /** a sign-now order: the Solana Pay link and its code, for a phone */
+  payLink?: string;
+  qr?: string;
 };
 
 const seed = (rowId: string) => `caltab:${rowId}`;

@@ -61,16 +61,16 @@ function start() {
   return { server, base, call, put, signed };
 }
 
-test("a sign-mode coin row offers the browser wallet while open, next to the phone wallet", async () => {
+test('a sign-mode coin row has one "Sign in your wallet" button while open', async () => {
   const w = start();
   try {
     const k = await w.put("0123456789a1");
     const html = await (await fetch(`${w.base}/r/0123456789a1?k=${k}`)).text();
-    assert.match(html, /Sign with a browser wallet/);
+    // one button, to the page that picks the wallet; no separate wallet links or phone section
+    assert.match(html, /Sign in your wallet/);
     assert.match(html, /href="https:\/\/relay\.example\/sign\/0123456789a1\?k=/);
-    assert.match(html, /<h2>Phone wallet<\/h2>/);
-    assert.match(html, /Open in wallet/);
-    assert.match(html, /Browser wallet/);
+    assert.doesNotMatch(html, /Phone wallet|Open in Phantom|Open in Solflare|Open in wallet|solana:/);
+    assert.equal((html.match(/class="go"/g) ?? []).length, 1);
   } finally {
     w.server.close();
   }
@@ -82,6 +82,11 @@ test("the signing page's step is the order, and its bytes are /pay's", async () 
     const k = await w.put("0123456789a2");
     const step = await w.call(`/sign/0123456789a2/step?k=${k}`);
     assert.deepEqual([step.status, step.body.step, step.body.row.mode], [200, "order", "sign"]);
+    // what the page needs for a phone and for a computer without a wallet
+    assert.match(step.body.payLink, /^solana:https%3A%2F%2Frelay\.example%2Fpay%2F0123456789a2%3Fk%3D/);
+    assert.match(step.body.qr, /^<svg/);
+    const shell = await (await fetch(`${w.base}/sign/0123456789a2?k=${k}`)).text();
+    assert.match(shell, /<p>Devnet<\/p>/);
     const a = await w.signed("0123456789a2", k);
     const b = await w.signed("0123456789a2", k);
     assert.equal(a.message, b.message);

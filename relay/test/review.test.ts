@@ -72,16 +72,11 @@ test("link, page and Solana Pay request", async () => {
   server.close();
 });
 
-test("signing links open the signing page in a wallet, and carry nothing but its address", async () => {
+test("the review page has one signing button, to the signing page, and no wallet-specific links", async () => {
   const view = await describe(await buildTransaction(row, venue, life), venue);
   const html = await page(row, view, [], null, "", "https://relay.example/sign/0123456789ab?k=abc");
-  const links = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, [
-    "https://solflare.com/ul/v1/browse/https%3A%2F%2Frelay.example%2Fsign%2F0123456789ab%3Fk%3Dabc?ref=https%3A%2F%2Frelay.example",
-    "https://phantom.com/ul/browse/https%3A%2F%2Frelay.example%2Fsign%2F0123456789ab%3Fk%3Dabc?ref=https%3A%2F%2Frelay.example",
-    "https://relay.example/sign/0123456789ab?k=abc",
-  ]);
-  assert.doesNotMatch(await page(row, view, ["units"], null, "", "https://relay.example/sign/x"), /Open in/);
+  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ["https://relay.example/sign/0123456789ab?k=abc"]);
+  assert.doesNotMatch(await page(row, view, ["units"], null, "", "https://relay.example/sign/x"), /Use a wallet|Sign in your wallet/);
 });
 
 test("signing opens by the chain's clock, which trails", async () => {

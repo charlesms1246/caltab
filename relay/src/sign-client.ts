@@ -1,9 +1,10 @@
 // Runs on /sign/. It only ever asks a wallet to sign bytes that plan() has passed; the wallet never sends.
 import { plan, type Step } from "./steps.ts";
 
+import { route } from "./sign-route.ts";
 import { el, signAll, table, wallets } from "./wallet-page.ts";
 
-declare const document: any, location: any;
+declare const document: any, location: any, navigator: any;
 
 const k = new URLSearchParams(location.search).get("k")!;
 const id = location.pathname.split("/")[2];
@@ -22,31 +23,56 @@ async function sign(wallet: any, step: Step, bytes: Uint8Array) {
   else await call(`/sign/${id}`, { transaction, blockhash: step.blockhash, lastValidBlockHeight: step.lastValidBlockHeight });
 }
 
-// a sign-now order: the wallet signs the transaction the relay builds for the row (the one a phone wallet gets), and the relay sends it
+// a sign-now order: the page picks the way to sign from the device and the wallets it sees; the wallet signs the
+// transaction the relay builds for the row (the one a phone wallet gets), and the relay sends it
 async function showOrder(step: Step, message: string) {
   const out = document.getElementById("out");
   document.getElementById("title").textContent = "Sign the order";
   out.replaceChildren();
   if (message) out.append(el("p", message));
   const r = step.row;
+  const short = `${r.wallet.slice(0, 4)}…${r.wallet.slice(-4)}`;
   out.append(table([["Market", r.market, r.market], ["Side", r.side, r.side], ["Units", String(r.units), String(r.units)], ["Wallet", r.wallet, r.wallet]]));
-  if (!wallets.length) out.append(el("p", "No wallet found here. Open this page in your wallet's browser, or on a computer with its extension."));
-  for (const wallet of wallets) {
-    const button = el("button", `Sign with ${wallet.name}`);
-    button.addEventListener("click", async () => {
-      button.disabled = true;
-      try {
-        const built = await call(`/pay/${id}`, { account: r.wallet });
-        const wire = Uint8Array.from(atob(built.transaction), (c) => c.charCodeAt(0));
-        const [transaction] = await signAll(wallet, r.wallet, [wire.slice(1 + 64 * wire[0])]);
-        const sent = await call(`/sign/${id}`, { transaction, blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight });
-        out.replaceChildren(el("p", "Sent."), el("a", sent.signature, { href: `https://explorer.solana.com/tx/${sent.signature}?cluster=devnet` }));
-      } catch (e) {
-        await show((e as Error).message);
-      }
-    });
-    out.append(button);
+  const phone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const go = route(phone ? "phone" : "desktop", wallets.map((w) => ({ name: w.name, accounts: (w.accounts ?? []).map((a: any) => a.address) })), r.wallet);
+
+  const signWith = async (wallet: any) => {
+    const built = await call(`/pay/${id}`, { account: r.wallet });
+    const wire = Uint8Array.from(atob(built.transaction), (c) => c.charCodeAt(0));
+    const [transaction] = await signAll(wallet, r.wallet, [wire.slice(1 + 64 * wire[0])]);
+    const sent = await call(`/sign/${id}`, { transaction, blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight });
+    out.replaceChildren(el("p", "Sent."), el("a", sent.signature, { href: `https://explorer.solana.com/tx/${sent.signature}?cluster=devnet` }));
+  };
+
+  if (go.action === "sign") {
+    const chosen = wallets.filter((w) => go.wallets.includes(w.name));
+    for (const wallet of chosen) {
+      const button = el("button", `Sign with ${wallet.name}`);
+      const run = async () => {
+        button.disabled = true;
+        try {
+          await signWith(wallet);
+        } catch (e) {
+          await show((e as Error).message);
+        }
+      };
+      button.addEventListener("click", run);
+      out.append(button);
+      // one wallet fits: ask it now; a browser that wants a click gets the button above after the message
+      if (go.auto && !message) void run();
+    }
+  } else if (go.action === "switch") out.append(el("p", `Switch your wallet to ${short}`, { class: "bad", role: "alert" }));
+  else if (go.action === "pay") {
+    out.append(el("p", "Opening your wallet…"));
+    const here = encodeURIComponent(location.href);
+    const ref = encodeURIComponent(location.origin);
+    out.append(el("p", "Nothing opened? Open in "), el("a", "Phantom", { href: `https://phantom.com/ul/browse/${here}?ref=${ref}` }), el("span", " / "), el("a", "Solflare", { href: `https://solflare.com/ul/v1/browse/${here}?ref=${ref}` }));
+    location.href = step.payLink;
+  } else {
+    out.append(el("img", "", { src: `data:image/svg+xml;utf8,${encodeURIComponent(step.qr!)}`, alt: "Solana Pay code", width: "224" }));
+    out.append(el("p", "Scan with your phone wallet. A browser wallet such as Phantom or Solflare works too."));
   }
+  out.append(el("p", "Set your wallet to Solana devnet (Phantom: Settings → Developer settings → Testnet mode)."));
 }
 
 async function show(message = "") {
