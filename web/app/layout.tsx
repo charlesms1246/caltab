@@ -7,8 +7,8 @@ import { cn } from "@/lib/utils";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
-const title = "Caltab: Solana perps from the tools you already use";
-const description = "Solana perps from the tools you already use: Sheets, Excel, Calendar, Notion or your AI. Signed in your own wallet. Devnet.";
+const title = "Caltab: buy and sell on Solana from the tools you already use";
+const description = "Buy and sell coins on Solana from a spreadsheet, a calendar event or a Notion row, priced by CoinGecko in your own currency. Signed in your own wallet. Devnet.";
 
 export const metadata: Metadata = {
   title,

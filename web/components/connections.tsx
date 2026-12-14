@@ -1,11 +1,10 @@
 "use client";
 
 // Every tool Caltab joins to, as cards. A card opens the way to connect it.
-import { Bot, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import { useRef, useState } from "react";
 import { Copy, middle } from "@/components/copy";
 import { clock, Confirm, Problem } from "@/components/dash/parts";
-import { link } from "@/components/site";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,8 +12,7 @@ import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogT
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Connection, Kind } from "@/lib/api";
-import { useConnections, useConnector, useSource, useTelegram } from "@/lib/live";
-import { ASSISTANTS, MCP_URL, openIn } from "@/lib/agent-prompt";
+import { useConnections, useSource, useTelegram } from "@/lib/live";
 import { MARKS } from "@/lib/marks";
 import { canSeal, seal } from "@/lib/seal";
 import { TEMPLATE_URL } from "@/lib/site";
@@ -29,14 +27,13 @@ const KINDS: Record<Kind, { share?: string; ref: string; where: string; next: st
   notion: { ref: "Paste the page link", where: "Add this line to the page", next: "Then Caltab gives a line to add to the page.", text: (code) => `Caltab code ${code}` },
 };
 
-type Tool = Kind | "excel" | "ai" | "telegram";
-const TOOLS: [Tool, string][] = [["sheet", "Google Sheets"], ["calendar", "Google Calendar"], ["notion", "Notion"], ["excel", "Excel"], ["ai", "Your AI (MCP)"]];
+type Tool = Kind | "telegram";
+const TOOLS: [Tool, string][] = [["sheet", "Google Sheets"], ["calendar", "Google Calendar"], ["notion", "Notion"]];
 const SOON: [keyof typeof MARKS, string][] = [["slack", "Slack"], ["jira", "Jira"], ["discord", "Discord"]];
 const isKind = (tool: Tool): tool is Kind => tool in KINDS;
 
 function Mark({ tool, small }: { tool: Tool | keyof typeof MARKS; small?: boolean }) {
   const size = small ? "size-6" : "size-8";
-  if (tool === "ai") return <Bot aria-hidden className={size} />;
   return (
     <svg aria-hidden viewBox="0 0 24 24" className={cn(size, "fill-current")}>
       <path d={MARKS[tool]} />
@@ -128,82 +125,6 @@ function KindSetup({ kind }: { kind: Kind }) {
       <DialogFooter className="sm:justify-between">
         {mine.length === 1 && !form ? <Confirm ask="Disconnect it?" yes="Disconnect" onYes={() => remove(mine[0])} variant="ghost">Disconnect</Confirm> : <span />}
         {form ? <Button type="submit" form="connect" disabled={blocked}>Connect</Button> : <DialogClose render={<Button />}>Done</DialogClose>}
-      </DialogFooter>
-    </>
-  );
-}
-
-function ExcelSetup() {
-  const { source, reload } = useSource();
-  const [made, setMade] = useState<{ token: string; url: string } | null>(null);
-  const [problem, setProblem] = useState("");
-  async function make() {
-    try {
-      const { token } = await source.makeToken("Excel");
-      reload("tokens");
-      // the service's own address, told only to its signed-in user
-      const { url } = await source.quickPage();
-      setMade({ token, url: url ? new URL(url).origin : "" });
-    } catch (e) {
-      setProblem((e as Error).message);
-    }
-  }
-  return (
-    <>
-      <Steps
-        items={[
-          { body: <p>Add <a href="/excel/manifest.xml" className={link}>the add-in</a> to Excel.</p> },
-          { done: !!made, body: <><p>Make a token for it.</p>{made && <p className="text-muted-foreground">Shown once.</p>}</> },
-          {
-            later: !made,
-            body: made ? (
-              <>
-                <p>Paste in the address and the token.</p>
-                {made.url && <Copy value={made.url} label="the relay address" />}
-                <Copy value={made.token} label="the token" />
-              </>
-            ) : <p>Paste in the address and the token.</p>,
-          },
-        ]}
-      />
-      <Problem of={[problem]} />
-      <DialogFooter>{made ? <DialogClose render={<Button />}>Done</DialogClose> : <Button onClick={make}>Make a token</Button>}</DialogFooter>
-    </>
-  );
-}
-
-function AiSetup() {
-  const { source } = useSource();
-  const { data, error } = useConnector();
-  const [problem, setProblem] = useState("");
-  return (
-    <>
-      <Steps
-        items={[
-          { body: <><p>Add the connector in your assistant&apos;s connector settings.</p><Copy value={data?.url ?? MCP_URL} label="the connector address" /></> },
-          {
-            body: (
-              <>
-                <p>Open it in your assistant.</p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {ASSISTANTS.map((assistant) => (
-                    <a key={assistant.name} href={openIn(assistant)} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: "outline" }), "justify-start")}>
-                      {assistant.mark && <svg aria-hidden viewBox="0 0 24 24" className="size-4 fill-current"><path d={MARKS[assistant.mark]} /></svg>}
-                      {assistant.name}
-                    </a>
-                  ))}
-                </div>
-                <p className="text-muted-foreground">Opens your assistant with Caltab&apos;s instructions. It still needs the connector added to read or draft.</p>
-              </>
-            ),
-          },
-          { body: <p>Sign in with your wallet there. It drafts and watches; you sign.</p> },
-        ]}
-      />
-      <Problem of={[error, problem]} />
-      <DialogFooter className="sm:justify-between">
-        <Confirm ask="Disconnect your AI everywhere?" yes="Disconnect" onYes={() => source.rotate("mcp").catch((e: Error) => setProblem(e.message))} variant="ghost">Disconnect</Confirm>
-        <DialogClose render={<Button />}>Done</DialogClose>
       </DialogFooter>
     </>
   );
@@ -316,7 +237,7 @@ export function Connections() {
                   {(isKind(open) || open === "telegram") && badge(open)}
                 </DialogTitle>
               </DialogHeader>
-              {isKind(open) ? <KindSetup key={open} kind={open} /> : open === "excel" ? <ExcelSetup /> : open === "ai" ? <AiSetup /> : <TelegramSetup />}
+              {isKind(open) ? <KindSetup key={open} kind={open} /> : <TelegramSetup />}
             </>
           )}
         </DialogContent>

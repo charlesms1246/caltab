@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
-import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
 import { SetupChooser } from "@/components/setup-chooser";
 import { Bars, Chips, Feature, Stat, Tile } from "@/components/bento";
 import { Page } from "@/components/site";
-import { DEVNET, MORE, SOON } from "@/lib/more";
+import { MORE, SOON } from "@/lib/more";
 import { buttonVariants } from "@/components/ui/button";
 
 export const metadata: Metadata = { title: "How Caltab works" };
@@ -14,22 +13,21 @@ const box = "rounded-2xl border bg-card p-4 text-sm tabular-nums";
 
 const STEPS = [
   {
-    title: "Model it, or say it",
-    line: "Your model sizes the hedge, or you write the order in plain words in a cell, an event, a Notion line or a chat.",
+    title: "Say it where you already are",
+    line: "Write it in plain words in a sheet cell, a calendar event or a Notion line. A repeating event is a repeating buy.",
     drawing: (
       <div className={box}>
-        <p>=HEDGE(&quot;sol&quot;)</p>
-        <p className="font-semibold">sell 40 SOL</p>
-        <p className="mt-3 border-t pt-3">sell 2 SOL at 59.5 between 23:00 and 23:30 UTC</p>
+        <p>buy $5 of PULSE at market</p>
+        <p className="mt-3 border-t pt-3">Calendar, every Sunday 09:00: Buy $10 PULSE</p>
       </div>
     ),
   },
   {
-    title: "Read back exact numbers",
-    line: "Side, size, price and time window come back before anything is signed.",
+    title: "See it before you sign",
+    line: "What you give, what you get, the worst case with the fee, and when it expires. Plus what CoinGecko knows about the coin.",
     drawing: (
       <dl className={`${box} grid grid-cols-2 gap-y-1`}>
-        {[["Side", "Sell"], ["Size", "2 SOL"], ["Price", "at least 59.5"], ["Window", "23:00–23:30 UTC"], ["Status", "pending"]].map(([k, v]) => (
+        {[["You give", "about $5.00"], ["You get", "about 27,000,000 PULSE"], ["Worst case", "$5.10, fee included"], ["Expires", "in one hour"]].map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-muted-foreground">{k}</dt>
             <dd className="text-right">{v}</dd>
@@ -40,20 +38,20 @@ const STEPS = [
   },
   {
     title: "Sign in your own wallet",
-    line: "Scan with Solana Pay when it is due, or sign ahead and let the relay send it inside its window.",
+    line: "Tap the link, or scan it with your phone wallet. Nothing moves until you approve.",
     drawing: (
       <div className={box}>
-        <p className="font-semibold">Sell 2 SOL, at least 59.5</p>
+        <p className="font-semibold">Buy PULSE, worst case $5.10</p>
         <p aria-hidden className="mt-3 rounded-4xl bg-foreground py-1.5 text-center font-semibold text-background">Approve</p>
       </div>
     ),
   },
   {
-    title: "It lands in its window",
-    line: "The fill returns to your row and your calendar event. With a bonded keeper, a miss pays you.",
+    title: "See what it is worth",
+    line: "The fill comes back to your row and your event, and your holdings show in your own currency.",
     drawing: (
       <div className={box}>
-        <p className="font-semibold">Sell 2 SOL at 58.39 or better</p>
+        <p className="font-semibold">Your wallet is worth about €48.20</p>
         <p className="text-green">Caltab · filled</p>
       </div>
     ),
@@ -61,11 +59,11 @@ const STEPS = [
 ];
 
 const PATH = [
-  ["Your tools", "Sheets, Excel, Calendar, Notion, AI"],
+  ["Your tools", "Sheets, Calendar, Notion, the web page"],
   ["Worker", "keeps them in step"],
-  ["Relay", "builds and sends, holds no key"],
+  ["Relay", "prices with CoinGecko, builds the order, holds no key"],
   ["Your wallet", "the only signature"],
-  ["Solana", "Phoenix order, time guard, memo"],
+  ["Solana", "pump.fun swap, time guard, memo"],
 ];
 
 // the problem and the answer to it, in the README's words
@@ -73,21 +71,21 @@ const STORY: { heading: string; points: [string, string][] }[] = [
   {
     heading: "The problem",
     points: [
-      ["A steep learning curve", "Wallets, order books, margin and funding, all at once."],
-      ["Too many screens", "Charts, an order ticket, a risk model and a calendar, with numbers copied by hand."],
-      ["No link to the work people already do", "Exposure is in a spreadsheet and plans in a calendar, but neither can trade."],
-      ["Timing is memory", "Funding times, rolls and rebalances wait on someone remembering."],
-      ["Automation means giving up the key", "Sheet and calendar bots keep exchange keys, or derive a wallet key from an id."],
+      ["Another app to learn", "Buying a coin means a new wallet app, a swap screen and words like slippage."],
+      ["Prices in the wrong money", "Coins are quoted in dollars or SOL, but people think in euros, rupees or naira."],
+      ["Small coins hide their risks", "Who can still mint or freeze it, and how much money is really behind it, is hard to see."],
+      ["Regular buying needs a reminder", "A weekly buy waits on someone remembering to do it."],
+      ["Automation means giving up the key", "Sheet and calendar bots keep keys, or derive a wallet key from an id."],
     ],
   },
   {
     heading: "How Caltab solves it",
     points: [
-      ["No new interface", "Sheets, Excel, Calendar and Notion become the trading layer."],
-      ["Plain words, read back exactly", "One exact order, shown with its numbers before anything happens."],
-      ["The work leads to the trade", "=HEDGE() sizes the offsetting perp from your own model and the order book."],
-      ["Time is part of the order", "A window and a calendar reminder with a link."],
-      ["One signature, in your own wallet", "The relay sends only bytes you signed."],
+      ["No new app", "A sheet, a calendar event or a Notion row becomes the order."],
+      ["Your own money", "Holdings and prices in your currency, from CoinGecko."],
+      ["Checked before you buy", "Each buy shows what CoinGecko knows about the coin, in plain words."],
+      ["A calendar invite that buys", "A repeating event is a repeating buy, with a link to sign each time."],
+      ["One signature, in your own wallet", "The relay sends only what you signed."],
     ],
   },
 ];
@@ -103,13 +101,13 @@ const SPANS = ["md:col-span-4", "md:col-span-2", "md:col-span-2", "md:col-span-4
 export default function HowItWorks() {
   return (
     <Page
-      title="From your sheet to a filled order"
+      title="From a calendar event to a coin in your wallet"
       line="Four steps, and you only do the first and the third."
       around={
         <>
-          <Tile wedge="green" join={["right", "down"]} className="md:col-start-1"><Stat value="5" label="places to write an order from" /></Tile>
-          <Tile join={["left", "down"]} className="md:col-start-5"><Chips items={["Sheets", "Excel", "Calendar", "Notion", "Your AI"]} /></Tile>
-          <Tile wedge="blue" cut="arc" join="right" className="md:col-start-1"><Bars label="Your model sizes the hedge" /></Tile>
+          <Tile wedge="green" join={["right", "down"]} className="md:col-start-1"><Stat value="4" label="places to buy from" /></Tile>
+          <Tile join={["left", "down"]} className="md:col-start-5"><Chips items={["Sheets", "Calendar", "Notion", "The web page"]} /></Tile>
+          <Tile wedge="blue" cut="arc" join="right" className="md:col-start-1"><Bars label="Your holdings, in your own currency" /></Tile>
           <Tile wedge="red" cut="mirror" join="left" className="md:col-start-5"><Feature tone="yellow" title="Your wallet signs" line="Every order waits for you." /></Tile>
         </>
       }
@@ -139,11 +137,6 @@ export default function HowItWorks() {
           <p className="text-muted-foreground">{line}</p>
         </Tile>
       ))}
-      <Tile className="items-start md:col-span-3">
-        <p className="rounded-full border px-3 py-1 text-xs font-medium">On devnet</p>
-        <h3 className="flex items-center gap-2 text-xl font-semibold tracking-tight"><ShieldCheck aria-hidden className="size-5" />{DEVNET[0]}</h3>
-        <p className="text-muted-foreground">{DEVNET[1]}</p>
-      </Tile>
       <h2 className="pt-8 text-center text-3xl font-semibold tracking-tight md:col-span-6">Four steps</h2>
       {STEPS.map(({ title, line, drawing }, i) => (
         <Tile key={title} join={i % 2 ? "down" : ["right", "down"]} className={`justify-between ${SPANS[i]}`}>

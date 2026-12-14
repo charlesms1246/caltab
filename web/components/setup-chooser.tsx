@@ -27,7 +27,7 @@ function Share() {
 
 /** What is worth knowing about this combination. */
 function note(has: (t: Tool) => boolean, count: number) {
-  if (has("notion") && count === 1) return "Notion alone is a complete Caltab: model, hedges and orders.";
+  if (has("notion") && count === 1) return "Notion alone is a complete Caltab: prices, holdings and orders.";
   if (has("calendar") && !has("sheets") && !has("notion")) return "Calendar works beside a Google Sheet or a Notion page: add one of them.";
   if (has("ai") && has("sheets") && has("notion")) return "Keep your model in Sheets and talk to your AI where you already do: it drafts and watches orders through Caltab, and you sign.";
   if (has("ai") && !has("calendar")) return "Your AI can schedule orders itself, so Calendar is optional.";
