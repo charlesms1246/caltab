@@ -14,3 +14,4 @@ web/public/excel/
 /guard/target/
 /mandate/target/
 __pycache__/
+!.env.example

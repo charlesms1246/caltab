@@ -17,7 +17,7 @@ const STEPS = [
     line: "Write it in plain words in a sheet cell, a calendar event or a Notion line. A repeating event is a repeating buy.",
     drawing: (
       <div className={box}>
-        <p>buy $5 of PULSE at market</p>
+        <p>buy $5 PULSE at market</p>
         <p className="mt-3 border-t pt-3">Calendar, every Sunday 09:00: Buy $10 PULSE</p>
       </div>
     ),
