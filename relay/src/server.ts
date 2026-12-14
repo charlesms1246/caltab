@@ -31,6 +31,8 @@ import { dutyState, findFill, run, type Bonded } from "./watch.ts";
 import { account, markets } from "./state.ts";
 import { price } from "./coingecko.ts";
 import type { PumpVenue } from "./pump.ts";
+import { holdings } from "./holdings.ts";
+import { poolPrice } from "./pump-read.ts";
 
 const PHOENIX = process.env.PHOENIX_API_URL || "https://perp-api.phoenix.trade";
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#0a0a0a"/><path d="M42 22a14 14 0 1 0 0 20" fill="none" stroke="#fff" stroke-width="7"/></svg>';
@@ -657,6 +659,17 @@ export function relay(
     if (url.pathname === "/v1/quick") return { url: quick.url, note: quick.note };
     const audited = url.pathname.match(/^\/v1\/rows\/([0-9a-f]{12})\/audit$/);
     if (audited) return audit(audited[1], rows);
+    if (url.pathname === "/v1/holdings") {
+      const wallet = url.searchParams.get("wallet") ?? (as === "dashboard" ? tenant : null);
+      if (!wallet || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)) throw new RowError(400, "say which wallet");
+      const fiat = (url.searchParams.get("fiat") ?? "usd").toLowerCase();
+      if (!/^[a-z]{3}$/.test(fiat)) throw new RowError(400, "currency is a 3-letter code, like EUR");
+      if (!rpc) throw new RowError(409, "holdings need the relay's devnet connection");
+      const reader = rpc;
+      return holdings(reader, wallet, fiat, (m) => poolPrice(reader, m)).catch((e) => {
+        throw new RowError(e.message.startsWith("we don't have a rate") ? 400 : 502, e.message.startsWith("we don't") ? e.message : "we couldn't value your holdings right now; try again in a minute");
+      });
+    }
     if (url.pathname === "/v1/state") {
       // the site's session already says who: its address need not travel in the URL
       const wallet = url.searchParams.get("wallet") ?? (as === "dashboard" ? tenant : null);
