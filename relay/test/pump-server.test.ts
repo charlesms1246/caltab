@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { relay } from "../src/server.ts";
+import type { PumpVenue } from "../src/pump.ts";
+
+const SOL = "So11111111111111111111111111111111111111112";
+process.env.COINGECKO_API_KEY = "test";
+const real = globalThis.fetch;
+// CoinGecko says SOL is 100 USD; everything else, including calls to the relay under test, is real
+globalThis.fetch = (async (url: any, init?: any) =>
+  String(url).includes("/token_price/") ? new Response(JSON.stringify({ data: { attributes: { token_prices: { [SOL]: "100" } } } })) : real(url, init)) as typeof fetch;
+
+const fx = JSON.parse(readFileSync(new URL("fixtures/pump-devnet.json", import.meta.url), "utf8"));
+const phoenix = JSON.parse(readFileSync(new URL("fixtures/venue.json", import.meta.url), "utf8"));
+const wallet = fx.buy.accounts[6].key;
+const pump: PumpVenue = {
+  feeRecipient: fx.buy.accounts[1].key,
+  buyback: fx.buy.accounts[17].key,
+  markets: [{ symbol: "DEMO", mint: fx.buy.accounts[2].key, program: "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P", pool: fx.buy.accounts[3].key, tokenProgram: fx.buy.accounts[8].key, creator: "11111111111111111111111111111111" }],
+};
+const life = { blockhash: "4NCYB3kRT8sCNodPNuCZo8VUh4xqpBQxsxed2wd9xaD4", lastValidBlockHeight: 1n };
+const token = "t".repeat(32);
+
+test("a coin limit that JavaScript prints as 4.205e-7 goes from the PUT to the review page without losing a digit", async () => {
+  const server = relay(token, async () => ({ markets: [] }), { testVenue: phoenix, pump, blockhash: async () => life, publicUrl: "https://relay.example" }).listen(0);
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const now = Date.now();
+    for (const [id, side, bound] of [["0123456789ab", "buy", "0.000004205 SOL"], ["0123456789ac", "sell", "0.000004205 SOL"]] as const) {
+      const put = await fetch(`${base}/v1/rows/${id}`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({ wallet, market: "DEMO", side, units: 1000, limitPrice: 4.205e-7, notBefore: now + 60_000, notAfter: now + 660_000, mode: "sign", reduceOnly: false }),
+      });
+      const body: any = await put.json();
+      assert.equal(put.status, 200, body.error);
+      const k = new URL(body.link).searchParams.get("k");
+      // the SOL limit is frozen from the USD limit and the SOL price (100): 4.205e-9, so 1000 tokens cost at most 4205 lamports
+      const stored: any = ((await (await fetch(`${base}/v1/rows`, { headers: { authorization: `Bearer ${token}` } })).json()) as any).rows.find((r: any) => r.id === id);
+      assert.equal(stored.limitPrice, 4.205e-7); // stored as "4.205e-7", which reads back exactly
+      const html = await (await fetch(`${base}/r/${id}?k=${k}`)).text();
+      assert.doesNotMatch(html, /Do not sign/);
+      assert.match(html, side === "buy" ? /Worst case you pay<\/th><td>0\.000004205 SOL/ : /Worst case you receive<\/th><td>0\.000004205 SOL/);
+      assert.match(html, /1,000 DEMO/);
+      assert.match(html, /Before you buy|Worst case/);
+      assert.equal(/Before you buy/.test(html), side === "buy"); // advice on buys only
+    }
+  } finally {
+    server.close();
+  }
+});

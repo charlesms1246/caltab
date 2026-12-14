@@ -77,3 +77,11 @@ export async function liveCoin(rpc: Rpc, mint: string) {
   if (!c || c.owner !== CURVE || c.data.length < 81) return null;
   return { creator: dec.decode(c.data.subarray(49, 81)), complete: c.data[48] === 1 };
 }
+
+// A coin named by its mint alone: its curve gives the creator, its mint account gives the token program.
+// Null unless the coin is still on its bonding curve.
+export async function resolveCoin(rpc: Rpc, mint: string, symbol = mint) {
+  const [curve, token] = await Promise.all([liveCoin(rpc, mint), account(rpc, mint)]);
+  if (!curve || curve.complete || !token) return null;
+  return { symbol, mint, program: CURVE as string, pool: await bondingCurve(mint), tokenProgram: token.owner, creator: curve.creator };
+}
