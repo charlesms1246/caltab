@@ -35,6 +35,7 @@ import { expected } from "./pump-read.ts";
 import { describePump, pumpDifferences, pumpLines } from "./pump-review.ts";
 import { scale } from "./pump.ts";
 import { holdings } from "./holdings.ts";
+import { tokenCheck } from "./check.ts";
 import { poolPrice } from "./pump-read.ts";
 
 const PHOENIX = process.env.PHOENIX_API_URL || "https://perp-api.phoenix.trade";
@@ -673,6 +674,13 @@ export function relay(
     if (url.pathname === "/v1/quick") return { url: quick.url, note: quick.note };
     const audited = url.pathname.match(/^\/v1\/rows\/([0-9a-f]{12})\/audit$/);
     if (audited) return audit(audited[1], rows);
+    if (url.pathname === "/v1/check") {
+      const mint = url.searchParams.get("mint") ?? "";
+      const network = url.searchParams.get("network") ?? "devnet";
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) throw new RowError(400, "say which token, by its address");
+      if (network !== "devnet" && network !== "mainnet") throw new RowError(400, "network is devnet or mainnet");
+      return tokenCheck(mint, network);
+    }
     if (url.pathname === "/v1/holdings") {
       const wallet = url.searchParams.get("wallet") ?? (as === "dashboard" ? tenant : null);
       if (!wallet || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)) throw new RowError(400, "say which wallet");

@@ -3,7 +3,7 @@
 const DAY = 86_400;
 const cache = new Map<string, { until: number; value: Promise<any> }>();
 
-async function get(path: string, ttlMs: number) {
+export async function get(path: string, ttlMs: number) {
   const hit = cache.get(path);
   if (hit && hit.until > Date.now()) return hit.value;
   const base = process.env.COINGECKO_BASE ?? "https://pro-api.coingecko.com/api/v3";
