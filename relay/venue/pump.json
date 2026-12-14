@@ -1,0 +1,30 @@
+{
+ "feeRecipient": "68yFSZxzLWJXkxxRGydZ63C6mHx1NLEDWmwN9Lb5yySg",
+ "buyback": "5YxQFdt3Tr9zJLvkFccqXVUwhdTWJQc1fFg2YPbxvxeD",
+ "markets": [
+  {
+   "symbol": "PULSE",
+   "mint": "AX8THq4kE2utvd22KPJTau1ZKx92VzFw8SRUoyWYZXBg",
+   "program": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+   "pool": "eAFbLSEFR9gwY1StxSEwkAmM9QBaCM6WXMyectZpFsJ",
+   "tokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "creator": "3ZsaeXgyAfR2PqW5giksAd8QyHsoRude9Mqx8sjaKNhw"
+  },
+  {
+   "symbol": "CLIP",
+   "mint": "3gKF84x9M8Vhq4a8hwV4DVgHz47D6ECqtzLWvpnQWyU3",
+   "program": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+   "pool": "5Ujzbr5tcZqMURZsVggLUD77sZhzp7gaKZz142wSUGU8",
+   "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+   "creator": "6HY646uAjre9ZK4jXazAHUyZ6qrBzSGS735znwZQ1ewA"
+  },
+  {
+   "symbol": "HIFTT",
+   "mint": "AoTysz1Z2r4PkeSqasxa6RxrjN26pcU2qkQAtCJoPfux",
+   "program": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+   "pool": "5Nt4jzvLCBGgGLqK8N8553EvkkKz7Mq8AaCA1RxPk3mv",
+   "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+   "creator": "6HY646uAjre9ZK4jXazAHUyZ6qrBzSGS735znwZQ1ewA"
+  }
+ ]
+}

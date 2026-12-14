@@ -18,6 +18,7 @@ import {
   type SignatureBytes,
   type Instruction,
 } from "@solana/kit";
+import { isPump, pumpOrder, type PumpVenue } from "./pump.ts";
 import { priceGuard } from "./pyth.ts";
 import { onceInstruction } from "./once.ts";
 import { guardedMessage, type Lifetime } from "./tx.ts";
@@ -32,6 +33,8 @@ export type Row = {
   notBefore: number; // Unix seconds
   notAfter: number;
   reduceOnly: boolean;
+  // pump.fun rows: the worst SOL per token, all-in, frozen once from the USD limit
+  limitSol?: string;
   // refuse to run while Pyth's price is far from the limit
   pyth?: boolean;
 };
@@ -127,7 +130,7 @@ export async function orderInstruction(row: Row, venue: Venue, allowNoFill = fal
 }
 
 // The unsigned transaction for a row. Same inputs give the same bytes.
-export async function buildTransaction(row: Row, venue: Venue, lifetime: Lifetime) {
+export async function buildTransaction(row: Row, venue: Venue | PumpVenue, lifetime: Lifetime) {
   return compileTransaction(
     guardedMessage({
       owner: createNoopSigner(address(row.wallet)),
@@ -135,7 +138,7 @@ export async function buildTransaction(row: Row, venue: Venue, lifetime: Lifetim
       notBefore: BigInt(row.notBefore),
       notAfter: BigInt(row.notAfter),
       // without a durable nonce, only the account makes the row run once
-      order: [...("nonce" in lifetime ? [] : [await onceInstruction(row.wallet, row.id)]), ...(row.pyth ? [priceGuard(row)] : []), await orderInstruction(row, venue)],
+      order: [...("nonce" in lifetime ? [] : [await onceInstruction(row.wallet, row.id)]), ...(isPump(venue) ? await pumpOrder(row, venue) : [...(row.pyth ? [priceGuard(row)] : []), await orderInstruction(row, venue)])],
       memo: `caltab:${row.id}`,
     }),
   );
@@ -145,7 +148,7 @@ export const wire = getBase64EncodedWireTransaction;
 
 // True only if the message in these wire bytes is exactly the one this row produces.
 // Anything else, including an instruction a wallet added, is refused.
-export async function matchesRow(base64: string, row: Row, venue: Venue, lifetime: Lifetime) {
+export async function matchesRow(base64: string, row: Row, venue: Venue | PumpVenue, lifetime: Lifetime) {
   const bytes = Buffer.from(base64, "base64");
   const message = Buffer.from((await buildTransaction(row, venue, lifetime)).messageBytes);
   // one signature: count byte, 64 signature bytes, then the message
@@ -161,5 +164,5 @@ export async function signedBy(base64: string, messageBytes: ArrayLike<number>, 
 }
 
 // What the relay may store: this row's message, signed by the row's wallet.
-export const signedForRow = async (base64: string, row: Row, venue: Venue, lifetime: Lifetime) =>
+export const signedForRow = async (base64: string, row: Row, venue: Venue | PumpVenue, lifetime: Lifetime) =>
   signedBy(base64, (await buildTransaction(row, venue, lifetime)).messageBytes, row.wallet);

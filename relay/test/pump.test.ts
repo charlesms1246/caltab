@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { address, decompileTransactionMessage, getCompiledTransactionMessageDecoder } from "@solana/kit";
+import { buildTransaction, matchesRow, type Row } from "../src/order.ts";
+import { bondingCurve, curveInstruction, pumpInvalid, pumpOrder, solBound, type PumpVenue } from "../src/pump.ts";
+
+// a buy and a sell captured from devnet, against the same coin
+const fx = JSON.parse(readFileSync(new URL("fixtures/pump-devnet.json", import.meta.url), "utf8"));
+const mint = fx.buy.accounts[2].key;
+const user = fx.buy.accounts[6].key;
+const venue: PumpVenue = {
+  feeRecipient: fx.buy.accounts[1].key,
+  buyback: fx.buy.accounts[17].key,
+  markets: [{ symbol: "DEMO", mint, program: "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P", pool: fx.buy.accounts[3].key, tokenProgram: fx.buy.accounts[8].key, creator: "11111111111111111111111111111111" }],
+};
+const row: Row = { id: "p1", wallet: user, market: "DEMO", side: "buy", units: "1", limit: "0.01", limitSol: "0.00000005", notBefore: 1_800_000_000, notAfter: 1_800_000_600, reduceOnly: false };
+const lifetime = { blockhash: "4NCYB3kRT8sCNodPNuCZo8VUh4xqpBQxsxed2wd9xaD4", lastValidBlockHeight: 1n };
+
+// the creator is read from the capture: its creator vault is the account the program was given
+test("the curve PDA is the one devnet used", async () => {
+  assert.equal(await bondingCurve(mint), fx.buy.accounts[3].key);
+});
+
+for (const side of ["buy", "sell"] as const) {
+  test(`${side}: same accounts, order and flags as the captured devnet transaction`, async () => {
+    const f = fx[side];
+    // the creator vault depends on the creator, which only the chain knows; the stand-in creator gives another one
+    const vaultAt = side === "buy" ? 9 : 8;
+    const ix = await curveInstruction({ ...row, side }, venue);
+    const got = ix.accounts!.map((a: any) => [a.address, a.role]);
+    assert.equal(got.length, f.accounts.length);
+    got.forEach(([addr, role]: [string, number], i: number) => {
+      if (i !== vaultAt) assert.equal(addr, f.accounts[i].key, `account ${i}`);
+      assert.equal(role === 1 || role === 3, f.accounts[i].writable, `writable ${i}`);
+      assert.equal(role === 2 || role === 3, f.accounts[i].signer, `signer ${i}`);
+    });
+    assert.equal(Buffer.from(ix.data!).subarray(0, 8).toString("hex"), side === "buy" ? "66063d1201daebea" : "33e685a4017f83ad");
+  });
+}
+
+test("the bound rounds the safe way: buys up, sells down", () => {
+  assert.equal(solBound({ ...row, units: "1", limitSol: "0.00000005" }), 50n);
+  assert.equal(solBound({ ...row, units: "1.000001", limitSol: "0.00000005" }), 51n); // 50.00005 lamports, rounded up
+  assert.equal(solBound({ ...row, side: "sell", units: "1.000001", limitSol: "0.00000005" }), 50n);
+});
+
+test("rows without a frozen SOL price are refused in plain words", () => {
+  const { limitSol, ...bare } = row;
+  assert.match(pumpInvalid(bare, venue, 1_799_999_000)!, /couldn't price SOL/);
+  assert.equal(pumpInvalid(row, venue, 1_799_999_000), null);
+  assert.match(pumpInvalid({ ...row, market: "NOPE" }, venue, 1_799_999_000)!, /don't list/);
+});
+
+test("a pump row is the guarded message and the byte-exact check holds", async () => {
+  const tx = await buildTransaction(row, venue, lifetime);
+  const programs = decompileTransactionMessage(getCompiledTransactionMessageDecoder().decode(tx.messageBytes)).instructions.map((i) => i.programAddress as string);
+  assert.equal(programs.filter((p) => p === venue.markets[0].program).length, 1);
+  assert.deepEqual(Object.keys(tx.signatures), [user]);
+  const wire = Buffer.concat([Buffer.from([1]), Buffer.alloc(64), Buffer.from(tx.messageBytes)]).toString("base64");
+  assert.equal(await matchesRow(wire, row, venue, lifetime), true);
+  assert.equal(await matchesRow(wire, { ...row, units: "2" }, venue, lifetime), false);
+  assert.equal((await pumpOrder({ ...row, side: "sell" }, venue)).length, 1);
+});
+
+test("accepting a pump row freezes the SOL limit once; no SOL price means refusal", async () => {
+  const { rowStore } = await import("../src/rows.ts");
+  const phoenix = JSON.parse(readFileSync(new URL("fixtures/venue.json", import.meta.url), "utf8"));
+  const store = rowStore(":memory:", "k".repeat(32), "https://relay.example", 2);
+  const start = Date.now() + 60_000;
+  const body = { wallet: user, market: "DEMO", side: "buy", units: 1, limitPrice: 0.01, notBefore: start, notAfter: start + 600_000, mode: "sign", reduceOnly: false };
+  const put = (b: object, solUsd: number | null) => store.put("0123456789ab", b, phoenix, () => 0, undefined, false, {}, { venue, solUsd });
+  assert.throws(() => put(body, null), /couldn't price SOL/);
+  put(body, 100);
+  assert.equal(store.get("0123456789ab")!.limitSol, (0.01 / 100).toFixed(18));
+  put(body, 200); // same terms: the frozen value stays
+  assert.equal(store.get("0123456789ab")!.limitSol, (0.01 / 100).toFixed(18));
+  put({ ...body, limitPrice: 0.02 }, 200); // changed limit: frozen again
+  assert.equal(store.get("0123456789ab")!.limitSol, (0.02 / 200).toFixed(18));
+});

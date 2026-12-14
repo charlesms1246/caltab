@@ -29,6 +29,8 @@ import { quickTrade } from "./quick.ts";
 import { RowError, rowStore } from "./rows.ts";
 import { dutyState, findFill, run, type Bonded } from "./watch.ts";
 import { account, markets } from "./state.ts";
+import { price } from "./coingecko.ts";
+import type { PumpVenue } from "./pump.ts";
 
 const PHOENIX = process.env.PHOENIX_API_URL || "https://perp-api.phoenix.trade";
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#0a0a0a"/><path d="M42 22a14 14 0 1 0 0 20" fill="none" stroke="#fff" stroke-width="7"/></svg>';
@@ -52,6 +54,8 @@ export function relay(
     bandPct = 2,
     // The venue orders are signed for. Without one, rows can be reviewed but not signed.
     testVenue = null as Venue | null,
+    // pump.fun coins listed beside the venue; their orders carry a SOL limit frozen when the row is first accepted.
+    pump = null as PumpVenue | null,
     // Phoenix builder code, for Phoenix orders only; the test venue never carries it.
     builder = "",
     // The one other origin allowed to call /v1 from a browser (the Excel add-in). Closed when empty.
@@ -607,7 +611,8 @@ export function relay(
       // a connection since removed is simply not recorded
       const known = docs.list(tenant).some((c) => c.id === connection) ? (connection as string) : undefined;
       await holdsDeposit(rows, id, order);
-      return rows.put(id, order, v, (m) => stats.markets.find((s: any) => s.symbol === m)?.mark_price, undefined, false, { surface, connection: known });
+      const solUsd = pump?.markets.some((m) => m.symbol === order.market) ? await price("So11111111111111111111111111111111111111112") : null;
+      return rows.put(id, order, v, (m) => stats.markets.find((s: any) => s.symbol === m)?.mark_price, undefined, false, { surface, connection: known }, pump ? { venue: pump, solUsd } : undefined);
     }
     const row = url.pathname.match(/^\/v1\/rows\/([0-9a-f]{12})$/);
     if (row && method === "PUT") {
@@ -923,6 +928,7 @@ if (import.meta.main) {
     bonded,
     linkSecret,
     testVenue: venue,
+    pump: process.env.PUMP_FILE ? JSON.parse(readFileSync(process.env.PUMP_FILE, "utf8")) : null,
     builder: process.env.PHOENIX_BUILDER_CODE || "",
     addinOrigin: process.env.ADDIN_ORIGIN || "",
     icsFeedVersion: process.env.ICS_FEED_VERSION || "1",
