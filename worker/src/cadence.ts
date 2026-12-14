@@ -56,8 +56,8 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 
 // what a person types, not what the worker writes beside it
 const TYPED = [
-  "Settings!B1:B8", L.drivers, L.place, "Orders!B2:J101", "Orders!U2:U101", "Intents!A2:A51", "Intents!D2:D51", "Recurring!B2:L51",
-  "Watches!B2:H51", L.reverify, L.model,
+  "Settings!B1:B8", "Orders!B2:J101", "Orders!U2:U101", "Intents!A2:A51", "Intents!D2:D51", "Recurring!B2:L51",
+  "Watches!B2:H51", L.reverify,
 ];
 
 /** One read. As formulas, so a live price inside a typed cell does not look like typing. */

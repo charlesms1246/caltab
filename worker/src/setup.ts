@@ -1,6 +1,6 @@
 // Adds and styles the worker's tabs in a sheet shared with it. Safe to run again: it only
 // writes into cells that are empty, and replaces the formatting it added before.
-import { DASHBOARD, styleRequests } from "../template/style.ts";
+import { styleRequests } from "../template/style.ts";
 import { CONTENT, GRID, LAYOUT, TABS, VERSION } from "../template/template.ts";
 import type { Cell, Sheets, Write } from "./google.ts";
 
@@ -17,7 +17,7 @@ export async function ensure(s: Sheets) {
 }
 
 /** What each tab's A1 says when it is ours. */
-const FIRST_CELL = new Map([...CONTENT, ...DASHBOARD].filter(([range]) => /!A1(:|$)/.test(range)).map(([range, v]) => [range.split("!")[0], String(v[0][0])]));
+const FIRST_CELL = new Map(CONTENT.filter(([range]) => /!A1(:|$)/.test(range)).map(([range, v]) => [range.split("!")[0], String(v[0][0])]));
 
 /** Throws when a tab with one of our names holds something that is not ours. An empty one is adopted. */
 export async function checkOurs(s: Sheets, existing: string[]) {
@@ -28,8 +28,7 @@ export async function checkOurs(s: Sheets, existing: string[]) {
   named.forEach((tab, i) => {
     const [head, all] = [grids[2 * i], grids[2 * i + 1]];
     const first = String(head[0]?.[0] ?? "");
-    // "market" alone is a likely heading of a user's own limits table, so Policy checks its second one too
-    const ours = tab === "Settings" ? first.startsWith("Wallet") : first === FIRST_CELL.get(tab) && (tab !== "Policy" || head[0]?.[1] === "per order limit USD");
+    const ours = tab === "Settings" ? first.startsWith("Wallet") : first === FIRST_CELL.get(tab);
     if (!ours && all.some((row) => row.some((v) => v !== ""))) {
       throw new Error(`the sheet already has its own tab called "${tab}": rename it and Caltab will set up`);
     }
@@ -72,13 +71,7 @@ export async function setup(s: Sheets) {
       }));
     });
   }
-  // the one filled cell setup changes: the checkbox this once was, said in the list's words
-  if (!missing.includes("Settings")) {
-    const [[was]] = await s.get([LAYOUT.share], "FORMULA");
-    if (typeof was?.[0] === "boolean") writes.push([LAYOUT.share, [[was[0] ? "yes" : "no"]]]);
-  }
-  // the Dashboard is the worker's own, and is rewritten
-  await s.set([...writes, ...DASHBOARD], "USER_ENTERED");
+  await s.set(writes, "USER_ENTERED");
 
   await s.update(styleRequests((await s.meta(DETAILS)).sheets));
   await s.set([[LAYOUT.version, [[VERSION]]]]);

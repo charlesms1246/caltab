@@ -6,25 +6,20 @@ import type { Cell, Sheets, Write } from "./google.ts";
 
 /** Read only to be used: nothing typed is written back over from them. */
 const INPUTS = [
-  "_caltab!AF1", L.version, L.walletCell, L.runCell, L.drivers, L.positionsFrom, L.share, L.template, L.privateCalendar, L.follow,
-  L.fiat, L.ordersNetwork, L.stored, L.history, L.audit, L.alerts, L.watchState, L.known, L.repeats, "Policy!A1:B1",
+  "_caltab!AF1", L.version, L.walletCell, L.positionsFrom, L.privateCalendar, L.follow,
+  L.fiat, L.ordersNetwork, L.audit, L.alerts, L.watchState, L.known, L.repeats,
 ];
 /**
  * Ticks, ids and sentences a person types that a step acts on, and formulas that follow this tick's
  * own marks: taken from the early read only while empty or unticked, so the step then does nothing.
  * Never a range that is written back or searched for a free row (watches, recurring): always fresh.
  */
-const IF_EMPTY = [L.place, L.reverify, L.intents, L.model];
-/**
- * The order rows, read beside a step's own rows: used from the early read only when that step has
- * none (no intent, no hedge ticked) and so does not look at them.
- */
-const unused = (range: string, asked: string[], have: Map<string, Cell[][]>) =>
-  (range === L.orderStatus && asked.includes(L.intents) && have.has(L.intents)) ||
-  (range === L.orders && asked.includes(L.place) && have.has(L.place));
+const IF_EMPTY = [L.reverify, L.intents];
+/** The order rows are read beside the intents, and used from the early read only when there is no intent to turn into one. */
+const unused = (range: string, asked: string[], have: Map<string, Cell[][]>) => range === L.orderStatus && asked.includes(L.intents) && have.has(L.intents);
 
 /** Read in the same call only so that writing them again unchanged can be left out. */
-const OUTPUTS = [L.holdings, L.held, L.watchStatus, L.hedges, "Policy!A2:E102", "Policy!G1", "Settings!C1", L.shareInUse, L.network, L.calendarNote];
+const OUTPUTS = [L.holdings, L.held, L.watchStatus, "Settings!C1", L.network, L.calendarNote];
 
 const column = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
 function box(range: string) {
@@ -55,7 +50,7 @@ export function snapshot(s: Sheets): Sheets {
   let early: Promise<Map<string, Cell[][]>> | undefined;
   const read = async () => {
     const tabs = (await s.meta()).sheets.map((x: any) => x.properties.title);
-    const ranges = [...INPUTS, ...IF_EMPTY, L.orderStatus, L.orders, ...OUTPUTS].filter((r) => tabs.includes(r.split("!")[0]));
+    const ranges = [...INPUTS, ...IF_EMPTY, L.orderStatus, ...OUTPUTS].filter((r) => tabs.includes(r.split("!")[0]));
     const grids = ranges.length ? await s.get(ranges) : [];
     ranges.forEach((r, i) => note(r, grids[i]));
     return new Map(ranges.flatMap((r, i) => (IF_EMPTY.includes(r) && grids[i].some((row) => row.some((v) => v !== "" && v !== false)) ? [] : [[r, grids[i]] as const])));
@@ -69,7 +64,7 @@ export function snapshot(s: Sheets): Sheets {
     async get(ranges, render) {
       if (render === "FORMULA") return s.get(ranges, render);
       const have = await (early ??= read());
-      const kept = (r: string) => have.has(r) && ((r !== L.orderStatus && r !== L.orders) || unused(r, ranges, have));
+      const kept = (r: string) => have.has(r) && (r !== L.orderStatus || unused(r, ranges, have));
       const missing = ranges.filter((r) => !kept(r));
       const fresh = missing.length ? await s.get(missing) : [];
       missing.forEach((r, i) => note(r, fresh[i]));

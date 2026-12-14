@@ -1,7 +1,6 @@
 // `functions` prints the Named functions, `setup` prepares a shared sheet, `once` runs one tick, no argument serves POST /tick.
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
-import { csv, TEMPLATES } from "../template/gallery.ts";
 import { paste } from "../template/template.ts";
 import { calendarTyped, notionTyped, open, paced, rowsNow, sheetTyped } from "./cadence.ts";
 import { calendar } from "./calendar.ts";
@@ -22,11 +21,6 @@ const need = (name: string) => {
 
 if (process.argv[2] === "functions") {
   console.log(paste());
-  process.exit(0);
-} else if (process.argv[2] === "template") {
-  const name = process.argv.slice(3).join(" ");
-  if (!Object.hasOwn(TEMPLATES, name)) throw new Error(`choose one of: ${Object.keys(TEMPLATES).join(", ")}`);
-  process.stdout.write(csv(TEMPLATES[name]));
   process.exit(0);
 }
 

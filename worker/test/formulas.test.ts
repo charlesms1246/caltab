@@ -74,12 +74,9 @@ function rewrite(f: string): string {
 }
 
 async function workbook(from: "testnet" | "mainnet") {
-  const m = fake({}, { "Model!B2": (v) => 5000 * v("Model!B1") });
+  const m = fake({});
   await m.sheets.set(CONTENT);
-  for (const [k, v] of Object.entries({
-    "Model!B1": 58.84, "Settings!B1": wallet, "Settings!B2": true, "Settings!B3": from, "Drivers!A2": "sol", "Drivers!B2": "Model!B1",
-    "Drivers!C2": "continuous", "Drivers!D2": 1, "Drivers!E2": "Model!B2", "Drivers!F2": "SOL", "Drivers!G2": "none",
-  }))
+  for (const [k, v] of Object.entries({ "Settings!B1": wallet, "Settings!B3": from }))
     m.cells.set(k, v);
   const now = Date.now();
   await tick(m.sheets, async (path) =>
@@ -117,7 +114,6 @@ const named = (name: string, ...values: string[]) => {
 
 test("no template formula errors, and the Named functions return the worker's data", async () => {
   const { grids, build } = await workbook("mainnet");
-  const position = account(fx.traderState, fx.markets, fx.stats).positions[0] as any;
   const calls = [
     named("PRICE", "SOL"), named("HOLDINGS", wallet), named("PRICE", "NOPE"),
   ];
@@ -137,17 +133,4 @@ test("no template formula errors, and the Named functions return the worker's da
   assert.equal(result(1), "wallet");
   assert.deepEqual([0, 1, 2, 4].map((c) => result(1, c, 1)), [wallet, "SOL", 2, 240]);
   assert.equal(result(2), "#N/A: unknown coin NOPE");
-
-  // risk tab: first position, its funding and shocks, then the driver block
-  assert.equal(at("Risk", 6, 0), wallet);
-  assert.equal(at("Risk", 6, 2), position.market);
-  assert.ok(Math.abs(at("Risk", 6, 11) - position.size * position.mark * -0.1) < 1e-6);
-  assert.equal(at("Risk", 109, 0), "sol");
-  assert.ok(Math.abs(at("Risk", 109, 11) - 5000 * mark * -0.1) < 1e-6);
-  assert.ok(Math.abs(at("Risk", 109, 16)) < 1e-6);
-});
-
-test("on testnet the margin line says so", async () => {
-  const { build } = await workbook("testnet");
-  assert.equal(build([])("Risk", 1, 1), "n/a on testnet");
 });

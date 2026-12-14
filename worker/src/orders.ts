@@ -156,29 +156,3 @@ export async function syncOrders(s: Sheets, relay: Relay, cal: Calendar | null, 
     if (change) await cal.change(event!.id, change);
   }
 }
-
-/** Turns each ticked, current hedge into an Orders row to review: sign-at-time, one hour. */
-export async function placeHedges(s: Sheets, markets: any, now: number) {
-  const [drivers, ticks, orders] = await s.get([L.drivers, L.place, L.orders]);
-  let free = 0;
-  for (const [i, tick] of ticks.entries()) {
-    if (tick[0] !== true) continue;
-    const [row] = await s.get([`Drivers!K${i + 2}:O${i + 2}`]);
-    const [units, , avgFill, , status] = row[0] ?? [];
-    const m = markets[String(drivers[i]?.[5])];
-    await s.set([[`Drivers!P${i + 2}`, [[false]]]]);
-    if (status !== "ok" || !m || !units || typeof units !== "number" || typeof avgFill !== "number") continue;
-    while (orders[free]?.[1]) free++;
-    if (free >= 100) throw new Error("Orders tab is full");
-    // 1% past the average fill (filled at least 95% of the time after 15 minutes in the replay), on the tick
-    const buy = units > 0;
-    const limit = (buy ? Math.ceil : Math.floor)((avgFill * (buy ? 1.01 : 0.99)) / m.tickSizeUsd) * m.tickSizeUsd;
-    // the whole row, so a reused slot keeps no id, status or line of the order before it
-    await s.set([[`Orders!A${free + 2}:U${free + 2}`, [[
-      "", String(drivers[i][5]), buy ? "buy" : "sell", Math.abs(units), Number(limit.toFixed(8)),
-      serial(now + 5 * 60_000), serial(now + 65 * 60_000), "sign", false, Math.abs(units),
-      ...Array<string>(11).fill(""),
-    ]]]]);
-    free++;
-  }
-}

@@ -2,23 +2,14 @@
 
 export const LAYOUT = {
   walletCell: "Settings!B1",
-  runCell: "Settings!B2",
+  /** where holdings are read: devnet (the default) or mainnet */
   positionsFrom: "Settings!B3",
   /** where orders are made: Testnet (the default) or Mainnet */
   ordersNetwork: "Settings!B4",
-  share: "Settings!B5",
-  /** what is actually shared: an empty B5 follows the hosted dashboard */
-  shareInUse: "Settings!C5",
-  template: "Settings!B6",
   privateCalendar: "Settings!B7",
   calendarNote: "Settings!C4",
   follow: "Settings!B8",
   followNote: "Settings!C8",
-  templateNote: "Settings!C6",
-  drivers: "Drivers!A2:G51",
-  stored: "Drivers!H2:J51",
-  hedges: "Drivers!K2:O51",
-  place: "Drivers!P2:P51",
   orders: "Orders!A2:J101",
   orderIds: "Orders!A2:A101",
   orderStatus: "Orders!A2:U101",
@@ -36,19 +27,13 @@ export const LAYOUT = {
   watchState: "_caltab!AL1",
   notionSeen: "_caltab!AN1",
   version: "_caltab!AP1",
-  model: "ModelCells!A2:G201",
-  modelResults: "ModelCells!H2:M201",
-  history: "_caltab!A399:G519",
-  historyRows: "_caltab!A400:G519",
   alerts: "Alerts!A2:E201",
   reverify: "Audit!B1",
   audit: "Audit!A3:H1000",
   meta: "_caltab!B1",
-  /** the network this tick read positions from, wherever that was chosen */
+  /** the network this tick read holdings from, wherever that was chosen */
   network: "_caltab!D1",
   markets: "_caltab!A5:H304",
-  positions: "_caltab!J5:S104",
-  accounts: "_caltab!U5:Y104",
   /** coins each wallet holds, valued in the Settings currency */
   holdings: "_caltab!AA5:AH104",
   fiat: "Settings!B9",
@@ -58,9 +43,9 @@ export const LAYOUT = {
 export const GRID = { rowCount: 1000, columnCount: 50 };
 
 /** Raise this to have sheets set up again: new tabs and styling are applied, typed cells stay. */
-export const VERSION = 17;
+export const VERSION = 18;
 
-export const TABS = ["Settings", "Drivers", "Orders", "Audit", "Risk", "_caltab", "Recurring", "Intents", "Watches", "Alerts", "Dashboard", "ModelCells", "Policy"];
+export const TABS = ["Settings", "Orders", "Audit", "_caltab", "Recurring", "Intents", "Watches", "Alerts"];
 
 const MARKET = "_caltab!$A$5:$A$304";
 const STALE = 'NOW()-_caltab!$B$1>10/1440, "#N/A: data older than 10 minutes"';
@@ -87,54 +72,19 @@ export const NAMED_FUNCTIONS = [
 export const paste = () =>
   NAMED_FUNCTIONS.map((f) => `Function name: ${f.name}\nDescription: ${f.description}\nArgument placeholders: ${f.args.join(", ")}\nFormula definition:\n${f.formula}\n`).join("\n");
 
-const live = (expr: string) => `=ARRAYFORMULA(IF(C7:C106="", "", ${expr}))`;
-const lookup = (c: string) => `XLOOKUP(C7:C106, ${MARKET}, ${col(c)})`;
-const TESTNET = '_caltab!$D$1<>"mainnet"';
-const STALE_NA = 'NOW()-_caltab!$B$1>10/1440, "#N/A: stale"';
-const pnl = ["L", "M", "N", "O", "P"];
-const after = ["Q", "R", "S", "T", "U"];
-const driverRows = (expr: string) => `=ARRAYFORMULA(IF(A110:A159="", "", ${expr}))`;
-const driver = (c: string) => `XLOOKUP(A110:A159, Drivers!$A$2:$A$51, Drivers!$${c}$2:$${c}$51)`;
-// change in the target per 1 USD of the driver, taken as linear
-const perDollar = `${driver("H")}/${driver("I")}`;
-
 /** Cells written once by setup. */
 export const CONTENT: [string, (string | number | boolean)[][]][] = [
   ["Settings!A9:B9", [["Show money in (USD, EUR, GBP, INR, NGN, PHP, …; blank: USD)", ""]]],
   ["Settings!A11:B11", [["Prices: Data by CoinGecko (coingecko.com)", ""]]],
   ["_caltab!AA4:AH4", [["wallet", "coin", "amount", "price", "worth", "this week %", "priced by", "mint"]]],
-  ["Settings!A1:B8", [["Wallets (public keys, comma separated; orders use the first)", ""], ["Run sensitivities", false], ["Positions: testnet or mainnet, read only (blank: testnet)", ""], ["Orders network", "Testnet"], ["Share model values with my AI: yes or no (blank: the dashboard's choice, else no)", ""], ["Load a ready model into ModelCells", ""], ["Private calendar: yes hides size and price in Caltab's events from now on (titles you write stay yours; finished orders are not rewritten)", ""], ["Follow a leader: their fill feed address (their trades appear in your calendar; nothing is ordered)", ""]]],
-  ["Drivers!A1:P1", [["name", "driver cell", "kind (binary/continuous)", "bump", "target cell", "market (YES price if binary)", "hedge line cell (or none)", "swing", "driver move", "model hash", "units (+ buy, - sell)", "notional USD", "average fill", "residual swing", "status", "place hedge"]]],
+  ["Settings!A1:B8", [["Wallets (public keys, comma separated; orders use the first)", ""], ["", ""], ["Holdings network: devnet or mainnet (blank: devnet)", ""], ["Orders network", "Testnet"], ["", ""], ["", ""], ["Private calendar: yes hides size and price in Caltab's events from now on (titles you write stay yours; finished orders are not rewritten)", ""], ["Follow a leader: their fill feed address (their trades appear in your calendar; nothing is ordered)", ""]]],
   ["Orders!A1:U1", [["id", "market", "side (buy/sell)", "units", "limit", "not before (UTC)", "not after (UTC)", "mode (sign)", "reduce only", "cap units", "status", "message", "review and sign", "fill price", "fill units", "fee", "transaction", "filled at (UTC)", "past fill rate % for this limit", "recurring line", ""]]],
   ["Recurring!A1:O1", [["line id", "market", "action (reduce/buy/sell/target)", "amount (reduce %, units, $ to buy or sell, or target position)", "every (daily, mon..sun)", "time (UTC)", "window minutes", "create minutes before", "limit % past the mark (max 2)", "mode (sign/presigned)", "cap units", "on", "last period (UTC)", "last order id", "status"]]],
   ["Intents!A1:E1", [["say it, e.g. buy 100000 PULSE at market", "what was understood", "status", "create", "order id"]]],
   ["Watches!A1:M1", [["id", "market", "condition (price_above/below, time)", "value", "wallet", "cooldown minutes", "paused", "note", "action", "made by", "last fired (UTC)", "reading", "status"]]],
   ["Alerts!A1:E1", [["fired (UTC)", "watch id", "what", "drafted order id", "draft problem"]]],
-  ["ModelCells!A1:M1", [["name", "role (driver/line/target/hedge)", "value", "formula (text, without =)", "market (YES price if binary)", "kind (binary/continuous)", "bump", "computed", "units (+ buy, - sell)", "notional USD", "average fill", "residual swing", "status"]]],
-  ["Policy!A1:E1", [["market", "per order limit USD", "per day limit USD", "used today USD", "left today USD"]]],
   ["Audit!A1:B1", [["re-verify all", false]]],
   ["Audit!A2:H2", [["row id", "verdict", "market", "side", "units", "limit", "transaction", "receipt"]]],
   ["_caltab!A1", [["as of (UTC)"]]],
-  ["_caltab!A4:Y4", [["market", "mark", "index", "price time", "funding %", "interval h", "next funding", "status", "", "wallet", "subaccount", "market", "size", "entry", "mark", "uPnL", "initial margin", "liq price", "liq distance %", "", "wallet", "subaccount", "effective collateral", "initial margin", "margin use %"]]],
-  ["Risk!A4:B4", [["Positions from", "=_caltab!D1"]]],
-  ["Risk!C1", [['=IF(NOW()-$B$1>10/1440, "STALE: these numbers are older than 10 minutes, do not rely on them", "")']]],
-  ["Risk!A1:B3", [
-    ["Data as of (UTC)", "=_caltab!B1"],
-    ["Margin use % (highest subaccount)", `=IF(${STALE_NA}, IF(${TESTNET}, "n/a on testnet", IF(COUNT(${col("Y", 104)}), MAX(${col("Y", 104)}), "#N/A: no account")))`],
-    ["Funding per day USD (+ received)", `=IF(${STALE_NA}, IF(COUNT(K7:K106), SUM(K7:K106), "#N/A: no positions"))`],
-  ]],
-  ["Risk!L5:Q5", [["P&L at shock %", "", "", "", "weekend gap", "liq distance % after shock"]]],
-  // shock sizes are inputs; P6 is the weekend gap
-  ["Risk!A6:U6", [["wallet", "subaccount", "market", "size", "entry", "mark", "uPnL", "initial margin", "liq price", "liq distance %", "funding/day", -10, -5, 5, 10, -8, "=L6", "=M6", "=N6", "=O6", "=P6"]]],
-  ["Risk!A7", [[`=ARRAYFORMULA(IFNA(LET(t, FILTER(_caltab!$J$5:$S$104, ${col("L", 104)}<>""), IF(t="", IF(${TESTNET}, "n/a on testnet", "none"), t)), ""))`]]],
-  ["Risk!K7", [[live(`-D7:D106*F7:F106*${lookup("E")}/100*24/${lookup("F")}`)]]],
-  ...pnl.map((c): [string, string[][]] => [`Risk!${c}7`, [[live(`D7:D106*F7:F106*${c}$6/100`)]]]),
-  ...after.map((c): [string, string[][]] => [`Risk!${c}7`, [[live(`IF(ISNUMBER(I7:I106), (I7:I106/(F7:F106*(1+${c}$6/100))-1)*100, I7:I106)`)]]]),
-  ["Risk!A108:Q108", [["Your drivers (continuous, sized): each shock moves the driver by that % of the market's mark", "", "", "", "", "", "", "", "", "", "", "change in your target", "", "", "", "", "net with the sized hedge"]]],
-  ["Risk!A109:E109", [["driver", "market", "hedge units", "mark", "target per $1"]]],
-  ["Risk!A110", [[`=ARRAYFORMULA(IFNA(FILTER({Drivers!$A$2:$A$51, Drivers!$F$2:$F$51, Drivers!$K$2:$K$51}, Drivers!$C$2:$C$51="continuous", Drivers!$O$2:$O$51="ok"), ""))`]]],
-  ["Risk!D110", [[driverRows(`XLOOKUP(B110:B159, ${MARKET}, ${col("B")})`)]]],
-  ["Risk!E110", [[driverRows(perDollar)]]],
-  ...pnl.map((c): [string, string[][]] => [`Risk!${c}110`, [[driverRows(`E110:E159*D110:D159*${c}$6/100`)]]]),
-  ...after.map((c): [string, string[][]] => [`Risk!${c}110`, [[driverRows(`(E110:E159+C110:C159)*D110:D159*${c}$6/100`)]]]),
+  ["_caltab!A4:H4", [["market", "mark", "index", "price time", "funding %", "interval h", "next funding", "status"]]],
 ];

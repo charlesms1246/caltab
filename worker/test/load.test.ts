@@ -67,11 +67,3 @@ test("ten sheets stay inside one account's allowance and none is left behind", a
   assert.ok(perMinute(false) <= 60 && perMinute(true) <= 60);
   assert.ok(Math.max(...gaps) <= 7, `a sheet waited ${Math.max(...gaps)} minutes`);
 });
-
-test("without sharing, what goes to the relay says only whether a hedge was computed", async () => {
-  const sent: any[] = [];
-  const hedge = { driver: "d", market: "SOL", swing: null, units: null, notional: null, avgFill: null, residual: null, status: 'two cells are called "secret salary"' };
-  for (const on of [false, true]) await share(async (_p, _m, body) => void sent.push(body), "sheet", 0, on, [hedge]);
-  assert.doesNotMatch(JSON.stringify(sent[0]), /secret salary/);
-  assert.match(JSON.stringify(sent[1]), /secret salary/);
-});

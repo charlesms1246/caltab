@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Calendar } from "../src/calendar.ts";
 import { ApiError, type Cell } from "../src/google.ts";
 import { relayClient } from "../src/relay.ts";
-import { fillEstimate, parse, placeHedges, safeLink, syncOrders, type Relay } from "../src/orders.ts";
+import { fillEstimate, parse, safeLink, syncOrders, type Relay } from "../src/orders.ts";
 import { fake } from "./fake.ts";
 
 const wallet = "FJ8kac6JtZHot1CVCj2JqqRy4DtJE1Usj16J5tqmoQdN";
@@ -94,15 +94,6 @@ test("a signed row survives deletion from the sheet, and rows from elsewhere are
   assert.equal(events.size, 1);
 });
 
-test("Place hedge adds one sign-at-time row and unticks itself", async () => {
-  const m = sheetWith(order);
-  await m.sheets.set([["Drivers!A2", [["sol"]]], ["Drivers!F2", [["SOL"]]], ["Drivers!K2", [[-12.5, 735, 58.8, 0, "ok"]]], ["Drivers!P2", [[true]]]]);
-  await placeHedges(m.sheets, { SOL: { tickSizeUsd: 0.01 } }, 0);
-  await placeHedges(m.sheets, { SOL: { tickSizeUsd: 0.01 } }, 0);
-  assert.deepEqual(["B3", "C3", "D3", "E3", "H3", "J3"].map((c) => m.cells.get(`Orders!${c}`)), ["SOL", "sell", 12.5, 58.21, "sign", 12.5]);
-  assert.equal(m.cells.get("Orders!B4"), undefined);
-});
-
 test("the fill estimate rounds against the row, never for it", () => {
   const day = (t: number) => t / 86_400_000 + 25_569;
   const row = (side: string, limit: number, hours: number): Cell[] => ["", "SOL", side, 1, limit, day(hours * 3_600_000)];
@@ -146,13 +137,6 @@ test("editing a signed row keeps its status, so no other relay takes it as new",
   const other = relayFake();
   await syncOrders(m.sheets, other.relay, null, wallet);
   assert.equal(other.rows.size, 0);
-});
-
-test("Place hedge in a just-cleared slot starts a new order", async () => {
-  const m = sheetWith(["40fb1d4ccd8e", "", "buy", 1, 58, 0, 0, "sign", false, "", "filled", "", "old link"]);
-  await m.sheets.set([["Orders!T2", [["abcabcabcabc"]]], ["Drivers!A2", [["sol"]]], ["Drivers!F2", [["SOL"]]], ["Drivers!K2", [[-2, 118, 59, 0, "ok"]]], ["Drivers!P2", [[true]]]]);
-  await placeHedges(m.sheets, { SOL: { tickSizeUsd: 0.01 } }, 0);
-  assert.deepEqual(["A2", "B2", "K2", "M2", "T2"].map((c) => m.cells.get(`Orders!${c}`)), ["", "SOL", "", "", ""]);
 });
 
 test("hidden links: the sheet says where to open, the event still carries the link", async () => {

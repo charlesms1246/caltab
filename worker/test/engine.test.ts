@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { model, run, sensitivity as inMemory } from "../src/engine.ts";
 import { compile } from "../src/formula.ts";
-import { sensitivity as inSheet } from "../src/sensitivity.ts";
 import type { ModelCell } from "../src/surface.ts";
 import { fake } from "./fake.ts";
 
@@ -71,22 +70,4 @@ test("the V2 case: 110,000 shares, $41,800", async () => {
     books,
   );
   assert.deepEqual([got.units, Math.round(got.notional!), got.residual, got.status], [110_000, 41_800, 0, "ok"]);
-});
-
-test("the engine and the in-sheet flip agree on the same models", async () => {
-  let seed = 3;
-  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-  for (let i = 0; i < 300; i++) {
-    const [a, b, k, x] = [rnd() * 1000 - 500, rnd() * 1000 - 500, rnd() * 100, 1 + rnd() * 100];
-    const binary = i % 3 === 0;
-    const bump = x / 20;
-    const f = (d: number) => a * d + b * Math.max(d - k, 0) + 17;
-    const sheet = fake({ "Model!B1": x }, { "Model!B2": (v) => f(v("Model!B1")) });
-    const flipped = await inSheet(sheet.sheets, { name: "d", cell: "Model!B1", kind: binary ? "binary" : "continuous", bump, target: "Model!B2", hedgeLine: "" });
-    const driver: ModelCell = { name: "d", role: "driver", value: x, kind: binary ? "binary" : "continuous", bump };
-    const target: ModelCell = { name: "t", role: "target", formula: `(${a})*d + (${b})*MAX(d-${k}, 0) + 17` };
-    const computed = inMemory(model([driver, target]), driver, target);
-    const near = (p: number, q: number) => Math.abs(p - q) <= 1e-6 * Math.max(1, Math.abs(q));
-    assert.ok(near(computed.swing, flipped.swing) && near(computed.move, flipped.move), `model ${i}: ${computed.swing} vs ${flipped.swing}`);
-  }
 });
