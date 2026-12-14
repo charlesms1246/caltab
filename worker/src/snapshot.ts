@@ -7,7 +7,7 @@ import type { Cell, Sheets, Write } from "./google.ts";
 /** Read only to be used: nothing typed is written back over from them. */
 const INPUTS = [
   "_caltab!AF1", L.version, L.walletCell, L.runCell, L.drivers, L.positionsFrom, L.share, L.template, L.privateCalendar, L.follow,
-  L.fiat, L.stored, L.history, L.audit, L.alerts, L.watchState, L.known, L.repeats, "Policy!A1:B1",
+  L.fiat, L.ordersNetwork, L.stored, L.history, L.audit, L.alerts, L.watchState, L.known, L.repeats, "Policy!A1:B1",
 ];
 /**
  * Ticks, ids and sentences a person types that a step acts on, and formulas that follow this tick's

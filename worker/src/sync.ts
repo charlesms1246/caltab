@@ -121,7 +121,7 @@ function shares(cell: Cell | undefined, prefs?: Prefs) {
 export async function tick(s: Sheets, relay: Relay, cal: Calendar | null = null, hideLinks = false, sheetUrl = "", pages: Notion | null = null, surface = "sheet", prefs?: Prefs) {
   s = oneTick(s);
   const restored = await restore(s);
-  const [walletCell, runCell, rows, from, sharing, chosen, hidden, leader, fiatCell] = await s.get([L.walletCell, L.runCell, L.drivers, L.positionsFrom, L.share, L.template, L.privateCalendar, L.follow, L.fiat]);
+  const [walletCell, runCell, rows, from, sharing, chosen, hidden, leader, fiatCell, ordersCell] = await s.get([L.walletCell, L.runCell, L.drivers, L.positionsFrom, L.share, L.template, L.privateCalendar, L.follow, L.fiat, L.ordersNetwork]);
   // a calendar another setup writes on is left alone, and the sheet says so
   let calendarNote = "";
   if (cal) {
@@ -150,6 +150,11 @@ export async function tick(s: Sheets, relay: Relay, cal: Calendar | null = null,
   const states = [];
   for (const w of wallets.length ? wallets : [""]) states.push({ wallet: w, ...(await relay(url(w))) });
   const state = states[0];
+  // where orders are made: only the word Mainnet turns it on; the relay assumes devnet when told nothing
+  const ordersOn = String(ordersCell?.[0]?.[0] ?? "").trim().toLowerCase() === "mainnet" ? ("mainnet" as const) : ("devnet" as const);
+  // orders on mainnet read their coins from mainnet, whichever network the positions come from
+  const orderState = ordersOn === "mainnet" && network !== "mainnet" ? await relay("/v1/state?network=mainnet") : state;
+  const orderNetwork = ordersOn === "mainnet" ? "mainnet" : network;
 
   const markets = Object.entries<any>(state.markets).map(([symbol, m]) => [
     symbol, m.mark, m.index, serial(m.priceTime), m.fundingRatePct, m.fundingIntervalSeconds / 3600, serial(m.nextFundingTime), m.status,
@@ -219,12 +224,12 @@ export async function tick(s: Sheets, relay: Relay, cal: Calendar | null = null,
   await share(relay, surface, state.asOf, shareValues, results);
 
   await placeHedges(s, state.markets, Date.now());
-  const nextLine = await recurring(s, relay, wallets[0] ?? "", network, state, Date.now());
-  await intents(s, relay, wallets[0] ?? "", network, state, Date.now());
-  if (cal) await titles(s, relay, cal, wallets[0] ?? "", network, state, Date.now());
+  const nextLine = await recurring(s, relay, wallets[0] ?? "", orderNetwork, orderState, Date.now(), ordersOn);
+  await intents(s, relay, wallets[0] ?? "", orderNetwork, orderState, Date.now(), ordersOn);
+  if (cal) await titles(s, relay, cal, wallets[0] ?? "", orderNetwork, orderState, Date.now(), ordersOn);
   // Notion being down must not hold up the orders already in the sheet
   if (pages) await notionIntents(s, relay, pages, wallets[0] ?? "", network, state, Date.now()).catch((e) => console.error(reason(e)));
-  await syncOrders(s, relay, cal, wallets[0] ?? "", state.markets, hideLinks, surface);
+  await syncOrders(s, relay, cal, wallets[0] ?? "", orderState.markets, hideLinks, surface, ordersOn);
   // after the orders, so what they take is counted
   await policyTab(s, relay).catch((e) => console.error(reason(e)));
   await audit(s, relay, state.markets);

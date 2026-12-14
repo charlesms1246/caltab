@@ -214,3 +214,28 @@ test("a PumpSwap fill is read from the pool's SOL vault and the buyback share", 
     assert.equal(fill.currency, "SOL");
   }
 });
+
+test("/v1/state?network=mainnet&markets=<mint>: a coin named by its mint is resolved on mainnet and priced by CoinGecko, listed or not", async () => {
+  const get = async (path: string) => (path.includes("exchange/markets") ? [] : { markets: [] });
+  // mainnet's gate is shut (no PUMP_MAINNET_FILE): reading a coin does not need it
+  const server = relay(token, get, { testVenue: phoenix, mainnetRpc: chain([]) }).listen(0);
+  const gone = relay(token, get, { testVenue: phoenix, mainnetRpc: chain([], false) }).listen(0);
+  const at = (s: any) => `http://127.0.0.1:${s.address().port}`;
+  const read = async (s: any, ask: string) => ((await (await fetch(`${at(s)}/v1/state?network=mainnet&markets=${ask}`, { headers: { authorization: `Bearer ${token}` } })).json()) as any).markets;
+  try {
+    const m = (await read(server, mint))[mint];
+    assert.equal(m.venue, "pump");
+    assert.equal(m.mint, mint);
+    assert.equal(m.mark, 4e-7); // CoinGecko's price by mint
+    assert.equal(m.lotSize, 1);
+    assert.ok(Math.abs(m.tickSizeUsd - 1e-10) < 1e-20);
+    assert.equal(m.fundingIntervalSeconds, null);
+    // a mint with no curve and no pool is not served: the worker's plain refusal covers it
+    assert.deepEqual(Object.keys(await read(gone, mint)), []);
+    // a word that is not a mint is never looked up
+    assert.deepEqual(Object.keys(await read(server, "SOL,notamint")), []);
+  } finally {
+    server.close();
+    gone.close();
+  }
+});

@@ -11,6 +11,8 @@ export const GUARDED = ["SOL", "BTC", "ETH"];
 export const NO_GUARD = `the price guard is for presigned or tap orders in ${GUARDED.join(", ")}`;
 
 export type OrderBody = {
+  /** only ever "mainnet": devnet is what the relay assumes */
+  network?: "mainnet";
   /** run only while Pyth's price is near the limit */
   pyth?: boolean;
   wallet: string;
