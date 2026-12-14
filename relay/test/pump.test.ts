@@ -166,3 +166,18 @@ test("buy advice sits above the order table, in words as well as colour, and nev
   assert.match(failed, /href="solana:x"/); // the wallet link is still there
   assert.doesNotMatch(await show(null), /Before you buy/);
 });
+
+test("the live coin read: creator and graduation, from the curve account", async () => {
+  const { liveCoin } = await import("../src/pump-read.ts");
+  const { CURVE } = await import("../src/pump.ts");
+  const { getAddressEncoder } = await import("@solana/kit");
+  const curve = Buffer.alloc(206);
+  Buffer.from(getAddressEncoder().encode(address(user))).copy(curve, 49);
+  const fake = (data: Buffer | null, owner = CURVE) => ({ getAccountInfo: () => ({ send: async () => ({ value: data && { owner, data: [data.toString("base64"), "base64"] } }) }) }) as never;
+  assert.deepEqual(await liveCoin(fake(curve), mint), { creator: user, complete: false });
+  curve[48] = 1;
+  assert.deepEqual(await liveCoin(fake(curve), mint), { creator: user, complete: true });
+  assert.equal(await liveCoin(fake(null), mint), null);
+  assert.equal(await liveCoin(fake(curve, SYSTEM_OWNER), mint), null); // not the curve program's
+});
+const SYSTEM_OWNER = address("11111111111111111111111111111111");

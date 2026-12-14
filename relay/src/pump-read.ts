@@ -70,3 +70,10 @@ export async function poolInfo(rpc: Rpc, mint: string) {
   const r = await reserves(rpc, mint);
   return r && r.token > 0n ? { priceSol: Number(r.sol) / 1e9 / (Number(r.token) / 1e6), feeBps: Number(r.feeBps), pool: r.pool, program: r.program } : null;
 }
+
+// The coin's curve as it is now: who its creator is (the creator vault depends on it) and whether it has graduated.
+export async function liveCoin(rpc: Rpc, mint: string) {
+  const c = await account(rpc, await bondingCurve(mint));
+  if (!c || c.owner !== CURVE || c.data.length < 81) return null;
+  return { creator: dec.decode(c.data.subarray(49, 81)), complete: c.data[48] === 1 };
+}

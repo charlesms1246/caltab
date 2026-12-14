@@ -31,7 +31,7 @@ import { dutyState, findFill, run, type Bonded } from "./watch.ts";
 import { account, markets } from "./state.ts";
 import { price } from "./coingecko.ts";
 import type { PumpVenue } from "./pump.ts";
-import { expected } from "./pump-read.ts";
+import { expected, liveCoin } from "./pump-read.ts";
 import { describePump, pumpDifferences, pumpLines } from "./pump-review.ts";
 import { scale } from "./pump.ts";
 import { pumpMarkets } from "./pump-market.ts";
@@ -221,6 +221,14 @@ export function relay(
     const lifetime = blockhash ? await blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };
     let tx, view: any, problems: string[];
     if (coin) {
+      // the creator vault depends on the coin's creator, so a changed creator would fail on chain: refresh and say so
+      const listed = coin.markets.find((m) => m.symbol === row.market)!;
+      const live = rpc ? await liveCoin(rpc, listed.mint).catch(() => null) : null;
+      if (live?.complete) throw new RowError(409, "this coin has finished its launch phase and now trades somewhere else, so we can't place this order");
+      if (live && live.creator !== listed.creator) {
+        listed.creator = live.creator;
+        throw new RowError(409, "this coin's details changed since the order was made. We've refreshed them: open the link again");
+      }
       tx = await buildTransaction(row, coin, lifetime);
       view = await describePump(tx, coin);
       problems = pumpDifferences(view, row);
