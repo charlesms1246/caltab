@@ -209,6 +209,8 @@ test("hosted runner: Orders network Mainnet and a coin named by its mint become 
     const put = w.puts.at(-1);
     assert.deepEqual([put.market, put.side, put.units, put.network], [mint, "buy", 100000, "mainnet"]);
     assert.equal(answers.get("p1")!.status, "pending");
+    // the Notion and dashboard readback carries the credit too
+    assert.match(answers.get("p1")!.readback, /\(about \$.*Prices: Data by CoinGecko$/);
     // a mint with no curve and no pool: the plain refusal, and nothing put for it
     assert.match(answers.get("p2")!.readback, /^\[NEEDS FIX\] we can't find where this coin trades/);
     assert.equal(w.puts.length, 1);

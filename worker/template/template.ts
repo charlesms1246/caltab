@@ -60,7 +60,7 @@ export const LAYOUT = {
 export const GRID = { rowCount: 1000, columnCount: 50 };
 
 /** Raise this to have sheets set up again: new tabs and styling are applied, typed cells stay. */
-export const VERSION = 15;
+export const VERSION = 16;
 
 export const TABS = ["Settings", "Drivers", "Orders", "Audit", "Risk", "_caltab", "Recurring", "Odds", "Intents", "Watches", "Alerts", "Dashboard", "ModelCells", "Policy"];
 
@@ -103,6 +103,7 @@ const perDollar = `${driver("H")}/${driver("I")}`;
 /** Cells written once by setup. */
 export const CONTENT: [string, (string | number | boolean)[][]][] = [
   ["Settings!A9:B9", [["Show money in (USD, EUR, GBP, INR, NGN, PHP, …; blank: USD)", ""]]],
+  ["Settings!A11:B11", [["Prices: Data by CoinGecko (coingecko.com)", ""]]],
   ["_caltab!AA4:AH4", [["wallet", "coin", "amount", "price", "worth", "this week %", "priced by", "mint"]]],
   ["Settings!A1:B8", [["Wallets (public keys, comma separated; orders use the first)", ""], ["Run sensitivities", false], ["Positions: testnet or mainnet, read only (blank: testnet)", ""], ["Orders network", "Testnet"], ["Share model values with my AI: yes or no (blank: the dashboard's choice, else no)", ""], ["Load a ready model into ModelCells", ""], ["Private calendar: yes hides size and price in Caltab's events from now on (titles you write stay yours; finished orders are not rewritten)", ""], ["Follow a leader: their fill feed address (their trades appear in your calendar; nothing is ordered)", ""]]],
   ["Drivers!A1:P1", [["name", "driver cell", "kind (binary/continuous)", "bump", "target cell", "market (YES price if binary)", "hedge line cell (or none)", "swing", "driver move", "model hash", "units (+ buy, - sell)", "notional USD", "average fill", "residual swing", "status", "place hedge"]]],

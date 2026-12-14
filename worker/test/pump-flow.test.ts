@@ -77,6 +77,8 @@ test("Intents: 'buy 100000 pulse at market' becomes a correct pump PUT and a rev
     const readback = String(m.cells.get("Intents!B2"));
     console.log("readback:", readback);
     assert.doesNotMatch(readback, /NEEDS FIX/);
+    // a coin's dollars say where they come from
+    assert.match(readback, /\(about \$0\.02\).*\. Prices: Data by CoinGecko$/);
     m.cells.set("Intents!D2", true);
     await run();
     await syncOrders(m.sheets, w.client, null, wallet, w.state.markets);
@@ -142,8 +144,9 @@ test("Calendar: an event titled 'Buy 100000 PULSE at market' becomes a correct p
     assert.ok(row.limitPrice >= 1.8e-7 && row.limitPrice <= 1.8e-7 * 1.03, `limit ${row.limitPrice}`);
     // the window is the event's own
     assert.equal(row.notBefore, Date.parse(store.get("e1").start.dateTime));
-    // the review link is on the event, for the user to open
+    // the review link is on the event, for the user to open, and the readback beside it carries the credit
     assert.match(JSON.stringify(store.get("e1")), /relay\.example\/r\//);
+    assert.match(String(store.get("e1").description), /about \$.*Prices: Data by CoinGecko/);
   } finally {
     w.server.close();
   }

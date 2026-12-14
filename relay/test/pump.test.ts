@@ -288,3 +288,21 @@ test("every SOL amount on the page has its dollars beside it, and with no SOL pr
   assert.match(await page(signing, deposited as never, [], null, "", null, pumpLines(view, null), null, 60), /0\.001 SOL \(about \$0\.06\) deposit/);
   assert.match(await page(signing, deposited as never, [], null, "", null, pumpLines(view, null), null, null), /0\.001 SOL deposit/);
 });
+
+test("every page variant that shows dollars carries 'Data by CoinGecko', linked, once", async () => {
+  const { describePump, pumpLines } = await import("../src/pump-review.ts");
+  const { page } = await import("../src/review.ts");
+  const buy = await describePump(await buildTransaction(row, venue, lifetime), venue);
+  const sell = await describePump(await buildTransaction({ ...row, side: "sell" }, venue, lifetime), venue);
+  const link = /<a href="https:\/\/www\.coingecko\.com">Data by CoinGecko<\/a>/g;
+  const count = (html: string) => (html.match(link) ?? []).length;
+  const show = (view: any, advice: any, solUsd: number | null) => page(row, view, [], "solana:x", "", null, pumpLines(view, null, view.market, solUsd), advice, solUsd);
+  // a sell has no "Before you buy": the credit stands by itself under the amounts
+  assert.equal(count(await show(sell, null, 60)), 1);
+  // a buy with the block (known, unknown to CoinGecko, or the check failed) already has its link: no second one
+  for (const advice of [{ known: false, say: "x" }, "failed", { known: true, name: "N", symbol: "S", points: [], attribution: "Data by CoinGecko" }]) assert.equal(count(await show(buy, advice, 60)), 1, JSON.stringify(advice));
+  // a buy page with dollars but no block still gets it
+  assert.equal(count(await show(buy, null, 60)), 1);
+  // no dollars on the page, no attribution needed
+  assert.equal(count(await show(sell, null, null)), 0);
+});

@@ -44,6 +44,8 @@ export async function page(row: Row & { mode?: string; network?: string }, view:
     lines.push(["Price guard (Pyth)", row.pyth ? "runs only while the price is within 2% of the limit" : "none", view?.pyth ? `${view.pyth.low.toFixed(4)} to ${view.pyth.high.toFixed(4)} USD` : "none"]);
   if (view?.builder) lines.push(["Builder fee goes to", "Caltab builder code", view.builder]);
   const wallet = walletUrl && !problems.length ? walletUrl : null;
+  // dollars come from CoinGecko's SOL price; the "Before you buy" block carries its own credit, so only a page without it adds one
+  const credit = plain && solUsd && !advice ? `<p>Prices: <a href="https://www.coingecko.com">Data by CoinGecko</a></p>` : "";
   // advice only: it never stops an order. Each point says its verdict in words as well as colour.
   const verdict = (ok: boolean | null) => (ok === true ? ["fine", "Fine"] : ok === false ? ["warn", "Warning"] : ["unknown", "Not known"]);
   const before = advice
@@ -65,6 +67,7 @@ ${lines.map(([k, a, b]) => `<tr><th scope="row">${k}</th><td>${esc(a)}</td><td>$
 </tbody></table>
 ${wallet ? `<a class="go" href="${esc(wallet)}">Open in wallet</a><p>On a computer, scan with your phone wallet:</p>${await QRCode.toString(wallet, { type: "svg", margin: 1 })}` : ""}
 <p>${esc(note)}</p>
+${credit}
 ${view?.deposit && row.mode === "sign" ? `<p>Signing also sets aside a ${view.deposit / 1e9} SOL${plain && solUsd ? ` (about $${money((view.deposit / 1e9) * solUsd)})` : ""} deposit, so this order can run only once. It is yours: get it back from this same link after ${utc(row.notAfter + 60)}. Keep the link.</p>` : ""}
 ${signUrl && !problems.length ? signLinks(signUrl) : ""}</html>`;
 }

@@ -187,3 +187,9 @@ test("sharing is a yes/no list, and an older sheet's checkbox keeps its meaning 
   const rules = w.batches.flat().filter((r) => r.setDataValidation?.range.sheetId === settings && r.setDataValidation.range.startRowIndex === 4);
   assert.deepEqual(rules.map((r) => r.setDataValidation.rule.condition.type), ["ONE_OF_LIST"]);
 });
+
+test("the Settings tab says where prices come from", async () => {
+  const { CONTENT } = await import("../template/template.ts");
+  const row = CONTENT.find(([range]) => range === "Settings!A11:B11");
+  assert.equal(row?.[1][0][0], "Prices: Data by CoinGecko (coingecko.com)");
+});

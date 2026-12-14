@@ -161,7 +161,8 @@ export function resolveIntent(p: Parsed, m: Info, position = 0): Order | { fix: 
 
   const usd = (units * m.mark).toFixed(2);
   const readback = `${buy ? "Buy" : "Sell"} ${units} ${p.market} (about $${usd}), ${buy ? "at most" : "at least"} ${shown(limit)}${fee ? " each, fee included" : ""}, ${when(p.from)} to ${when(p.to)} UTC${p.side === "close" ? ", reduce only" : ""}${p.assumed ? `. No price written: at market, within ${(p.price as { within: number }).within}% of the mark` : ""}${p.swap ? `. ${SWAP_NOTE}` : ""}`;
-  return { side, market: p.market, units, limit, reduceOnly: p.side === "close", from: p.from, to: p.to, readback };
+  // a coin's dollars are its pool's price in SOL times CoinGecko's SOL price: say so wherever the words are shown
+  return { side, market: p.market, units, limit, reduceOnly: p.side === "close", from: p.from, to: p.to, readback: m.venue === "pump" ? `${readback}. Prices: Data by CoinGecko` : readback };
 }
 
 /** What the model says would offset one driver. */
