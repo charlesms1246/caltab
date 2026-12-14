@@ -201,6 +201,9 @@ export function relay(
     return value;
   };
 
+  // read only: balances for the holdings page when the app is switched to mainnet
+  const mainnetRpc = patientRpc(process.env.MAINNET_RPC_URL || "https://api.mainnet-beta.solana.com");
+
   const venue = async (): Promise<Venue> => {
     if (testVenue) return { ...testVenue, builder: undefined };
     const snapshot = await cached("/v1/exchange/snapshot", 60_000);
@@ -675,9 +678,11 @@ export function relay(
       if (!wallet || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)) throw new RowError(400, "say which wallet");
       const fiat = (url.searchParams.get("fiat") ?? "usd").toLowerCase();
       if (!/^[a-z]{3}$/.test(fiat)) throw new RowError(400, "currency is a 3-letter code, like EUR");
-      if (!rpc) throw new RowError(409, "holdings need the relay's devnet connection");
-      const reader = rpc;
-      return holdings(reader, wallet, fiat, (m) => poolPrice(reader, m)).catch((e) => {
+      const network = url.searchParams.get("network") ?? "devnet";
+      if (network !== "devnet" && network !== "mainnet") throw new RowError(400, "network is devnet or mainnet");
+      const reader = network === "mainnet" ? mainnetRpc : rpc;
+      if (!reader) throw new RowError(409, "holdings need the relay's devnet connection");
+      return holdings(reader, wallet, fiat, network, (m) => poolPrice(reader, m)).catch((e) => {
         throw new RowError(e.message.startsWith("we don't have a rate") ? 400 : 502, e.message.startsWith("we don't") ? e.message : "we couldn't value your holdings right now; try again in a minute");
       });
     }
