@@ -1,6 +1,6 @@
 // The live side of pump.fun: a coin's pool and price, read through the relay's own RPC.
 // Kept apart from the builders, which the browser bundles also import.
-import { address, getAddressDecoder, getProgramDerivedAddress, type Rpc as R, type SolanaRpcApi } from "@solana/kit";
+import { address, getAddressDecoder, getAddressEncoder, getProgramDerivedAddress, type Rpc as R, type SolanaRpcApi } from "@solana/kit";
 import { AMM, bondingCurve, CURVE, GLOBAL, type PumpMarket } from "./pump.ts";
 
 const dec = getAddressDecoder();
@@ -79,18 +79,30 @@ export async function liveCoin(rpc: Rpc, mint: string) {
 
 const WSOL = "So11111111111111111111111111111111111111112";
 
-// The pool a coin trades on after it leaves its curve: the one against wrapped SOL with the most SOL in it, or null.
+// The pool a coin trades on after it leaves its curve, with the SOL in it, or null. A coin that migrated has one
+// canonical pool (index 0 under its pool-authority address), which is read directly: the large RPC providers refuse
+// to list a busy program's accounts. Otherwise the pools against SOL are listed, and the one with the most SOL wins.
 export async function ammPool(rpc: Rpc, mint: string) {
-  const found = (await rpc
-    .getProgramAccounts(AMM, { encoding: "base64", filters: [{ memcmp: { offset: 43n, bytes: mint as never, encoding: "base58" } }, { memcmp: { offset: 75n, bytes: WSOL as never, encoding: "base58" } }] })
-    .send()) as unknown as { pubkey: string; account: { data: [string, string] } }[];
-  let best: { pool: string; baseVault: string; quoteVault: string; sol: bigint; virtualSol: bigint } | null = null;
-  for (const f of found) {
-    const d = Buffer.from(f.account.data[0], "base64");
+  const read = async (pool: string, d: Buffer) => {
     const quoteVault = dec.decode(d.subarray(171, 203));
     const sol = BigInt((await rpc.getTokenAccountBalance(address(quoteVault)).send()).value.amount);
     // the pool's own virtual SOL (a signed 128-bit number; the low half is all that is ever used)
-    if (!best || sol > best.sol) best = { pool: f.pubkey, baseVault: dec.decode(d.subarray(139, 171)), quoteVault, sol, virtualSol: d.length >= 261 ? d.readBigInt64LE(245) : 0n };
+    return { pool, baseVault: dec.decode(d.subarray(139, 171)), quoteVault, sol, virtualSol: d.length >= 261 ? d.readBigInt64LE(245) : 0n };
+  };
+  const enc = getAddressEncoder();
+  const [authority] = await getProgramDerivedAddress({ programAddress: CURVE, seeds: [Buffer.from("pool-authority"), enc.encode(address(mint))] });
+  const [canonical] = await getProgramDerivedAddress({ programAddress: AMM, seeds: [Buffer.from("pool"), Buffer.alloc(2), enc.encode(authority), enc.encode(address(mint)), enc.encode(address(WSOL))] });
+  const known = await account(rpc, canonical);
+  if (known && known.owner === AMM) return read(canonical, known.data);
+
+  const found = (await rpc
+    .getProgramAccounts(AMM, { encoding: "base64", filters: [{ memcmp: { offset: 43n, bytes: mint as never, encoding: "base58" } }, { memcmp: { offset: 75n, bytes: WSOL as never, encoding: "base58" } }] })
+    .send()
+    .catch(() => [])) as unknown as { pubkey: string; account: { data: [string, string] } }[];
+  let best: Awaited<ReturnType<typeof read>> | null = null;
+  for (const f of found) {
+    const here = await read(f.pubkey, Buffer.from(f.account.data[0], "base64"));
+    if (!best || here.sol > best.sol) best = here;
   }
   return best;
 }

@@ -11,7 +11,7 @@ import { devnetOnly } from "./devnet-only.ts";
 
 const [file, symbol, side, units, limitSol, flag] = process.argv.slice(2);
 if (!limitSol) throw new Error("usage: pump-row.ts <venue file> <symbol> <buy|sell> <tokens> <limit SOL per token> [--send]");
-const url = "https://api.devnet.solana.com"; // fixed: devnet only
+const url = process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com"; // devnet only: checked against devnet's genesis hash below
 await devnetOnly([["devnet", url]]);
 const rpc = patientRpc(url);
 const venue = JSON.parse(readFileSync(file, "utf8"));

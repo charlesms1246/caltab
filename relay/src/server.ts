@@ -659,7 +659,9 @@ export function relay(
     async function putRow(id: string) {
       const body = await json(req);
       if (byAgent) return body?.hedge === undefined ? agentDrafts.put(id, body, ...(await terms())) : hedges.draft(id, body, ...(await terms()));
-      const [v, stats] = await Promise.all([venue(), cached("/v1/markets/stats/latest", 2_000)]);
+      // a pump.fun coin is priced by its pool and CoinGecko, so a coin row never waits on Phoenix
+      const isCoin = body?.network === "mainnet" || pump?.markets.some((m) => m.symbol === body?.market);
+      const [v, stats] = isCoin ? [mainnetVenue(null), { markets: [] as any[] }] : await Promise.all([venue(), cached("/v1/markets/stats/latest", 2_000)]);
       const { surface = as, connection, ...order } = body ?? {};
       if (surface !== undefined && !SURFACES.includes(surface)) throw new RowError(400, `surface is one of ${SURFACES.join(", ")}`);
       // a connection since removed is simply not recorded
