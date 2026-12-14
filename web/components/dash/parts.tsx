@@ -19,9 +19,11 @@ export const clock = (ms: number) => new Date(ms).toISOString().slice(5, 16).rep
 export const price = (n: number) => (n >= 0.01 ? `$${Number(n.toPrecision(6))}` : `$${n.toFixed(Math.min(20, 3 - Math.floor(Math.log10(n))))}`);
 export const words = (r: Row) => `${r.side === "buy" ? "Buy" : "Sell"} ${r.units.toLocaleString("en-US")} ${r.market.length > 16 ? `${r.market.slice(0, 4)}…${r.market.slice(-4)}` : r.market}, ${r.side === "buy" ? "at most" : "at least"} ${price(r.limitPrice)} each`;
 export const orderLink = (r: Row) => (r.link ? <a href={r.link} className={link}>{words(r)}</a> : words(r));
+/** A SOL amount with four significant figures, never in e-notation. */
+const sol = (n: number) => (n === 0 ? "0" : n.toFixed(Math.min(20, Math.max(0, 3 - Math.floor(Math.log10(Math.abs(n)))))));
 /** A pump.fun fill is in SOL; anything else in dollars. */
 export const fillPrice = (r: Pick<Row, "fill">, what: "price" | "fee" = "price") =>
-  r.fill ? (r.fill.currency === "SOL" ? `${Number(r.fill[what].toPrecision(4))} SOL` : usd(r.fill[what], what === "fee" ? 3 : 2)) : "–";
+  r.fill ? (r.fill.currency === "SOL" ? `${sol(r.fill[what])} SOL` : usd(r.fill[what], what === "fee" ? 3 : 2)) : "–";
 export const fillLink = (r: Row) =>
   r.fill && r.fill.signature !== "sample" ? <a href={r.fill.url ?? tx(r.fill.signature)} className={link}>{r.fill.signature.slice(0, 6)}…</a> : "–";
 
