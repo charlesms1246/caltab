@@ -422,13 +422,27 @@ export function relay(
   async function audit(id: string, mine: typeof rows) {
     const row = mine.get(id);
     if (!row?.fill) throw new RowError(404, "no filled row with this id");
-    if (!rpc || !testVenue) throw new RowError(409, "no testnet venue");
+    // a pump.fun coin is read on the row's own network, against the coin the row was built for
+    const onMain = row.network === "mainnet";
+    const coins: PumpVenue | null = onMain ? (row.coin && pumpMainnet ? { ...pumpMainnet, markets: [row.coin] } : null) : pump?.markets.some((m) => m.symbol === row.market) ? pump : null;
+    const chain = onMain ? mainnetRpc : rpc;
+    if (!chain || (!coins && !testVenue)) throw new RowError(409, "no testnet venue");
     const signature = row.fill.signature as Signature;
-    const found = await rpc.getTransaction(signature, { commitment: "confirmed", encoding: "base64", maxSupportedTransactionVersion: 0 }).send();
+    const found = await chain.getTransaction(signature, { commitment: "confirmed", encoding: "base64", maxSupportedTransactionVersion: 0 }).send();
     if (!found) throw new RowError(404, "the network does not return this transaction");
+    if (coins) {
+      const view = await describePump(getTransactionDecoder().decode(getBase64Encoder().encode(found.transaction[0])), coins).catch(() => null);
+      return {
+        signature, rowId: id, memo: view?.memo ?? null,
+        matches: !found.meta?.err && view !== null && pumpDifferences(view, row).length === 0,
+        // the worst price the transaction itself allows, in SOL per token, as the order says it
+        order: view && { wallet: view.wallet, market: row.market, side: view.side, units: view.units, limitPrice: Number(view.bound) / 1e9 / view.units, reduceOnly: false, currency: "SOL" },
+        time: Number(found.blockTime) * 1000,
+      };
+    }
     if (row.mandate) {
       // an agent's order under a mandate: the order is inside the mandate program's instruction, so read it from there
-      const fills = fillsOf({ wire: found.transaction[0], logs: found.meta?.logMessages ?? [], loaded: found.meta?.loadedAddresses, inner: found.meta?.innerInstructions as never }, mandateProgram, testVenue).fills;
+      const fills = fillsOf({ wire: found.transaction[0], logs: found.meta?.logMessages ?? [], loaded: found.meta?.loadedAddresses, inner: found.meta?.innerInstructions as never }, mandateProgram, testVenue!).fills;
       // this row's own order, when one transaction held several
       const fill = fills.find((f) => f.mandate === row.mandate && f.market === row.market && f.side === row.side && f.units === Number(row.units)) ?? null;
       return {
@@ -439,8 +453,8 @@ export function relay(
       };
     }
     const tx = getTransactionDecoder().decode(getBase64Encoder().encode(found.transaction[0]));
-    const view = await describe(tx, testVenue).catch(() => null);
-    const market = testVenue.markets.find((m) => m.symbol === row.market)!;
+    const view = await describe(tx, testVenue!).catch(() => null);
+    const market = testVenue!.markets.find((m) => m.symbol === row.market)!;
     return {
       signature,
       rowId: id,
