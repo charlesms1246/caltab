@@ -12,13 +12,13 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { AgentLimits, Deleted, Private, Settings } from "@/lib/api";
-import { useAgent, useFeed, useQuickPage, useSettings, useShare, useSource, useTokens } from "@/lib/live";
+import type { Deleted, Private, Settings } from "@/lib/api";
+import { useFeed, useSettings, useShare, useSource, useTokens } from "@/lib/live";
 import { saveName, useName } from "@/lib/name";
 import { forget, useAddress } from "@/lib/wallet";
 
 const row = "flex flex-wrap items-center justify-between gap-4 text-sm";
-const NETWORKS = { testnet: "testnet", mainnet: "mainnet (read only)" };
+const NETWORKS = { testnet: "test (devnet)", mainnet: "real (mainnet, read only)" };
 
 function Display({ value }: { value: Settings }) {
   const { source, reload } = useSource();
@@ -27,53 +27,19 @@ function Display({ value }: { value: Settings }) {
   return (
     <div className="flex flex-col gap-4">
       <div className={row}>
-        <span>Positions from</span>
+        <span>Holdings from</span>
         <Select items={NETWORKS} value={value.positions} onValueChange={(positions) => save({ positions: positions as Settings["positions"] })}>
-          <SelectTrigger aria-label="Positions from"><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-label="Holdings from"><SelectValue /></SelectTrigger>
           <SelectContent>
             {Object.entries(NETWORKS).map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>
-      <label className={row}>
-        Share model values with my AI
-        <Switch checked={value.shareModelValues} onCheckedChange={(shareModelValues) => save({ shareModelValues })} />
-      </label>
       <Problem of={[problem]} />
     </div>
   );
 }
 
-function Agent({ value = {}, loading }: { value?: AgentLimits; loading?: boolean }) {
-  const { source } = useSource();
-  const [max, setMax] = useState(value.maxNotionalUsd?.toString() ?? "");
-  const [drafts, setDrafts] = useState(value.draftsPerDay?.toString() ?? "");
-  const [markets, setMarkets] = useState(value.markets?.join(", ") ?? "");
-  const [said, setSaid] = useState("");
-  const amount = (v: string) => (v.trim() === "" ? undefined : Math.max(0, Number(v)));
-  function save(e: React.FormEvent) {
-    e.preventDefault();
-    const list = markets.toUpperCase().split(/[\s,]+/).filter(Boolean);
-    source.saveAgent({ maxNotionalUsd: amount(max), draftsPerDay: amount(drafts), markets: list.length ? list : undefined })
-      .then(() => setSaid(source.sample ? "Saved in this demo only." : "Saved."), (error: Error) => setSaid(error.message));
-  }
-  const field = (label: string, v: string, set: (v: string) => void, props: React.ComponentProps<"input">) => (
-    <label className="flex flex-col gap-1 text-sm text-muted-foreground">{label}<Input className="text-foreground" disabled={loading} value={v} onChange={(e) => set(e.target.value)} {...props} /></label>
-  );
-  return (
-    <form onSubmit={save} className="flex flex-col gap-4">
-      {field("Largest order, USD", max, setMax, { type: "number", min: 0, step: "any", placeholder: "No cap of its own" })}
-      {field("Drafts per day (max 100)", drafts, setDrafts, { type: "number", min: 0, max: 100, placeholder: "Up to 100" })}
-      {field("Markets (empty: any)", markets, setMarkets, { type: "text", placeholder: "SOL, BTC" })}
-      <div className="flex items-center gap-2">
-        <Button type="submit" disabled={loading}>Save</Button>
-        <p role="status" className="text-sm">{said}</p>
-      </div>
-    </form>
-  );
-}
-
-/** A private address on one line, with what can be done to it beside it. */
 function Line({ value, label, onReplace }: { value: string; label: string; onReplace: () => void }) {
   return (
     <Copy value={value} label={label}>
@@ -200,12 +166,10 @@ function Account() {
 
 export function SettingsView() {
   const settings = useSettings();
-  const agent = useAgent();
   const feed = useFeed();
-  const quick = useQuickPage();
   return (
     <>
-      <Problem of={[settings.error, agent.error]} />
+      <Problem of={[settings.error]} />
       <div className="grid items-start gap-4 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-4">
           <Panel
@@ -213,7 +177,7 @@ export function SettingsView() {
             side={
               <Tooltip>
                 <TooltipTrigger aria-label="About these settings"><Info className="size-4" /></TooltipTrigger>
-                <TooltipContent className="max-w-64">A value typed in your sheet&apos;s or Notion&apos;s Settings wins. Existing sheets: clear Settings B5 to let the switch apply.</TooltipContent>
+                <TooltipContent className="max-w-64">A value typed in your sheet&apos;s or Notion&apos;s Settings wins.</TooltipContent>
               </Tooltip>
             }
           >
@@ -222,8 +186,6 @@ export function SettingsView() {
           <Panel title="Private addresses">
             <div className="flex flex-col gap-4">
               <Address title="Calendar feed" link={feed} which="ics" />
-              <Separator />
-              <Address title="Quick-trade page" link={quick} which="quick" />
             </div>
           </Panel>
           <Panel title="Share my fills">
@@ -231,9 +193,6 @@ export function SettingsView() {
           </Panel>
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <Panel title="What your AI may draft">
-            <Agent key={JSON.stringify(agent.data)} value={agent.data} loading={!agent.data} />
-          </Panel>
           <Panel title="Account">
             <Account />
           </Panel>
