@@ -22,9 +22,9 @@ const STOPS: Stop[] = [
       <div className="relative">
         <div className={cn(pane, "rounded-3xl px-6 py-5 text-left text-[28px] leading-tight tracking-tight whitespace-nowrap")}>
           <span className="mb-2 flex items-center gap-2 text-sm text-muted-foreground">{logo("notion.svg", 20)} Notion</span>
-          Sell 2 SOL
+          Buy $5 PULSE
           <br />
-          at 59.5 tonight
+          at market
         </div>
         <span aria-hidden className="absolute -bottom-2 left-8 size-5 rotate-45 border-r border-b bg-white" />
         <div className="absolute -bottom-10 left-20 flex items-center"><Blob tone="green" /> <span className="absolute left-14">{tag("bg-[#b9f2b0]", "Order in words")}</span></div>
@@ -35,11 +35,11 @@ const STOPS: Stop[] = [
     id: "tools", at: [0.45, 0.07],
     body: (
       <div className="flex rounded-full border bg-white p-1 shadow-lg">
-        {["google-sheets.png", "google-calendar.png", "notion.svg", "claude.svg"].map((f) => <span key={f} className={cn(circle, "-ml-1 first:ml-0")}>{logo(f, 26)}</span>)}
+        {["google-sheets.png", "google-calendar.png", "notion.svg"].map((f) => <span key={f} className={cn(circle, "-ml-1 first:ml-0")}>{logo(f, 26)}</span>)}
       </div>
     ),
   },
-  { id: "ai", at: [0.67, 0.13], body: <span className={circle}>{logo("claude.svg", 24)}</span> },
+  { id: "ai", at: [0.67, 0.13], body: <span className={circle}>{logo("solana.svg", 24)}</span> },
   {
     id: "sheet", at: [0.86, 0.22], narrow: [0.71, 0.23],
     body: (
@@ -76,7 +76,7 @@ const STOPS: Stop[] = [
     body: (
       <div className={cn(pane, "flex items-center gap-4 px-6 py-5 text-left text-[22px] tracking-tight whitespace-nowrap")}>
         {logo("google-calendar.png", 40)}
-        <span>23:00 – 23:30<span className="block text-sm text-muted-foreground">Google Calendar</span></span>
+        <span>Sundays 09:00<span className="block text-sm text-muted-foreground">Google Calendar · Buy $10 PULSE</span></span>
       </div>
     ),
   },

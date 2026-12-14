@@ -43,7 +43,7 @@ const POINTERS = [
   { name: "Sheets", colour: "#1f9d4c" },
   { name: "Notion", colour: "#111111" },
   { name: "Calendar", colour: "#2f7fe0" },
-  { name: "Your AI", colour: "#d97757" },
+  { name: "Web", colour: "#d97757" },
   { name: "Wallet", colour: "#9951f5" },
 ];
 // around the button: above, left, right and below it, clear of its words
