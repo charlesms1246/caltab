@@ -64,18 +64,13 @@ export async function weekChange(mint: string): Promise<number | null> {
   return a && b ? (a / b - 1) * 100 : null;
 }
 
-export type Holding = { symbol: string; mirror: string; amount: number };
-export type Valued = Holding & ({ priced: true; price: number; value: number; weekPct: number | null } | { priced: false });
+export type Priced = { symbol: string; mint: string; amount: number; usd: number | null; weekPct: number | null; source: string };
 
 /** Each holding valued in the user's currency. Unpriced holdings are listed but left out of the total. */
-export async function value(holdings: Holding[], fiat: string) {
+export async function inFiat(items: Priced[], fiat: string) {
   const rate = await perUsd(fiat);
   if (rate === null) throw new Error(`we don't have a rate for ${fiat.toUpperCase()}`);
-  const usd = await prices(holdings.map((h) => h.mirror));
-  const weeks = await Promise.all(holdings.map((h) => weekChange(h.mirror).catch(() => null)));
-  const rows: Valued[] = holdings.map((h, i) => {
-    const p = usd.get(h.mirror);
-    return p ? { ...h, priced: true, price: p * rate, value: h.amount * p * rate, weekPct: weeks[i] } : { ...h, priced: false };
-  });
-  return { fiat, rows, total: rows.reduce((t, r) => t + (r.priced ? r.value : 0), 0), source: "Data by CoinGecko" };
+  const rows = items.map(({ usd, ...h }) =>
+    usd ? { ...h, priced: true as const, price: usd * rate, value: h.amount * usd * rate } : { ...h, priced: false as const, weekPct: null });
+  return { fiat, rows, total: rows.reduce((t, r) => t + (r.priced ? r.value : 0), 0), attribution: "Data by CoinGecko" };
 }

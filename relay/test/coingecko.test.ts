@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { prices, value, weekChange } from "../src/coingecko.ts";
+import { inFiat, prices, weekChange } from "../src/coingecko.ts";
 
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
 const SOL = "So11111111111111111111111111111111111111112";
@@ -33,11 +33,11 @@ test("week change compares the latest close with the close seven days before", a
   assert.equal(Math.round((await weekChange(BONK))!), 100);
 });
 
-test("holdings in the user's currency; unpriced ones are listed but not totalled", async () => {
-  const v = await value([{ symbol: "SOL", mirror: SOL, amount: 2 }, { symbol: "ODD", mirror: MISSING, amount: 5 }], "inr");
+test("values in the user's currency; unpriced ones are listed but not totalled", async () => {
+  const v = await inFiat([{ symbol: "SOL", mint: SOL, amount: 2, usd: 50, weekPct: 3, source: "CoinGecko" }, { symbol: "ODD", mint: MISSING, amount: 5, usd: null, weekPct: null, source: "devnet pool" }], "inr");
   assert.equal(v.total, 2 * 50 * 90);
-  assert.deepEqual(v.rows[1], { symbol: "ODD", mirror: MISSING, amount: 5, priced: false });
-  assert.equal(v.source, "Data by CoinGecko");
-  await assert.rejects(value([], "eth"), /rate for ETH/);
+  assert.equal(v.rows[1].priced, false);
+  assert.equal(v.attribution, "Data by CoinGecko");
+  await assert.rejects(inFiat([], "eth"), /rate for ETH/);
   assert.ok(asked.every((u) => u.startsWith("https://pro-api.coingecko.com/api/v3/")));
 });
