@@ -49,13 +49,16 @@ export const LAYOUT = {
   markets: "_caltab!A5:H304",
   positions: "_caltab!J5:S104",
   accounts: "_caltab!U5:Y104",
+  /** coins each wallet holds, valued in the Settings currency */
+  holdings: "_caltab!AA5:AH104",
+  fiat: "Settings!B9",
 };
 
 /** Size of each tab the worker owns: every range it reads or writes must fit. */
 export const GRID = { rowCount: 1000, columnCount: 50 };
 
 /** Raise this to have sheets set up again: new tabs and styling are applied, typed cells stay. */
-export const VERSION = 14;
+export const VERSION = 15;
 
 export const TABS = ["Settings", "Drivers", "Orders", "Audit", "Risk", "_caltab", "Recurring", "Odds", "Intents", "Watches", "Alerts", "Dashboard", "ModelCells", "Policy"];
 
@@ -67,46 +70,16 @@ const col = (c: string, last = 304) => `_caltab!$${c}$5:$${c}$${last}`;
 // LET names avoid r and c, which read as R1C1 notation. ARRAYFORMULA keeps multi-cell results whole.
 export const NAMED_FUNCTIONS = [
   {
-    name: "PERP_PRICE",
-    args: ["market"],
-    description: "Phoenix mark price in USD",
-    formula: `=IFS(${STALE}, ISNA(XMATCH(market, ${MARKET})), "#N/A: unknown market "&market, TRUE, LET(val, INDEX(${col("B")}, XMATCH(market, ${MARKET})), IF(val="", "#N/A: no mark for "&market, val)))`,
+    name: "PRICE",
+    args: ["coin"],
+    description: "Price of a coin in US dollars",
+    formula: `=IFS(${STALE}, ISNA(XMATCH(coin, ${MARKET})), "#N/A: unknown coin "&coin, TRUE, LET(val, INDEX(${col("B")}, XMATCH(coin, ${MARKET})), IF(val="", "#N/A: no price for "&coin, val)))`,
   },
   {
-    name: "PERP_QUOTE",
-    args: ["market"],
-    description: "Mark, index, price time (UTC)",
-    formula: `=ARRAYFORMULA(IF(${STALE}, IF(ISNA(XMATCH(market, ${MARKET})), "#N/A: unknown market "&market, LET(line, XMATCH(market, ${MARKET}), val, INDEX(${col("B")}, line), IF(val="", "#N/A: no mark for "&market, HSTACK(val, INDEX(${col("C")}, line), INDEX(${col("D")}, line)))))))`,
-  },
-  {
-    name: "FUNDING",
-    args: ["market"],
-    description: "Funding percent per interval, next funding time (UTC), interval in hours",
-    formula: `=ARRAYFORMULA(IF(${STALE}, IF(ISNA(XMATCH(market, ${MARKET})), "#N/A: unknown market "&market, LET(line, XMATCH(market, ${MARKET}), val, INDEX(${col("E")}, line), IF(val="", "#N/A: no funding for "&market, HSTACK(val, INDEX(${col("G")}, line), INDEX(${col("F")}, line)))))))`,
-  },
-  {
-    name: "POSITIONS",
+    name: "HOLDINGS",
     args: ["wallet"],
-    description: "Positions with headers: wallet, subaccount, market, size, entry, mark, uPnL, initial margin, liquidation price",
-    formula: `=ARRAYFORMULA(IF(${STALE}, IF(ISNA(XMATCH(wallet, ${col("J", 104)})), "#N/A: no positions for this wallet (set it in Settings)", VSTACK(_caltab!$J$4:$R$4, FILTER(_caltab!$J$5:$R$104, ${col("J", 104)}=wallet)))))`,
-  },
-  {
-    name: "LIQ_DISTANCE",
-    args: ["wallet", "market"],
-    description: "Percent move from the mark to the liquidation price",
-    formula: `=ARRAYFORMULA(IF(${STALE}, LET(val, IFNA(FILTER(${col("S", 104)}, ${col("J", 104)}=wallet, ${col("L", 104)}=market), ""), IF(INDEX(val, 1)="", "#N/A: no liquidation price", val))))`,
-  },
-  {
-    name: "PM",
-    args: ["id"],
-    description: "Prediction-market odds, read only: yes, no, status, question, time (UTC)",
-    formula: `=ARRAYFORMULA(IF(${STALE}, IF(ISNA(XMATCH(id, Odds!$A$2:$A$51)), "#N/A: add the id to the Odds tab", LET(line, XMATCH(id, Odds!$A$2:$A$51), state, INDEX(Odds!$B$2:$B$51, line), val, INDEX(Odds!$C$2:$C$51, line), IF(val="", "#N/A: no price, "&IF(state="", "not read yet", state), HSTACK(val, INDEX(Odds!$D$2:$D$51, line), state, INDEX(Odds!$E$2:$E$51, line), INDEX(Odds!$F$2:$F$51, line)))))))`,
-  },
-  {
-    name: "HEDGE",
-    args: ["driver"],
-    description: "Units (+ buy, - sell), notional USD, average fill, residual swing",
-    formula: `=ARRAYFORMULA(IF(${STALE}, IF(ISNA(XMATCH(driver, Drivers!$A$2:$A$51)), "#N/A: no driver "&driver, LET(line, XMATCH(driver, Drivers!$A$2:$A$51), state, INDEX(Drivers!$O$2:$O$51, line), IF(state<>"ok", "#N/A: "&state, HSTACK(INDEX(Drivers!$K$2:$K$51, line), INDEX(Drivers!$L$2:$L$51, line), INDEX(Drivers!$M$2:$M$51, line), INDEX(Drivers!$N$2:$N$51, line)))))))`,
+    description: "What a wallet holds, with headers: wallet, coin, amount, price, worth, this week %, priced by, mint (money in the Settings currency)",
+    formula: `=ARRAYFORMULA(IF(${STALE}, IF(ISNA(XMATCH(wallet, ${col("AA", 104)})), "#N/A: nothing held by this wallet (set it in Settings)", VSTACK(_caltab!$AA$4:$AH$4, FILTER(_caltab!$AA$5:$AH$104, ${col("AA", 104)}=wallet)))))`,
   },
 ];
 
@@ -127,6 +100,8 @@ const perDollar = `${driver("H")}/${driver("I")}`;
 
 /** Cells written once by setup. */
 export const CONTENT: [string, (string | number | boolean)[][]][] = [
+  ["Settings!A9:B9", [["Show money in (USD, EUR, GBP, INR, NGN, PHP, …; blank: USD)", ""]]],
+  ["_caltab!AA4:AH4", [["wallet", "coin", "amount", "price", "worth", "this week %", "priced by", "mint"]]],
   ["Settings!A1:B8", [["Wallets (public keys, comma separated; orders use the first)", ""], ["Run sensitivities", false], ["Positions: testnet or mainnet, read only (blank: testnet)", ""], ["Orders network", "Testnet"], ["Share model values with my AI: yes or no (blank: the dashboard's choice, else no)", ""], ["Load a ready model into ModelCells", ""], ["Private calendar: yes hides size and price in Caltab's events from now on (titles you write stay yours; finished orders are not rewritten)", ""], ["Follow a leader: their fill feed address (their trades appear in your calendar; nothing is ordered)", ""]]],
   ["Drivers!A1:P1", [["name", "driver cell", "kind (binary/continuous)", "bump", "target cell", "market (YES price if binary)", "hedge line cell (or none)", "swing", "driver move", "model hash", "units (+ buy, - sell)", "notional USD", "average fill", "residual swing", "status", "place hedge"]]],
   ["Orders!A1:U1", [["id", "market", "side (buy/sell)", "units", "limit", "not before (UTC)", "not after (UTC)", "mode (sign/presigned/tap)", "reduce only", "cap units", "status", "message", "review and sign", "fill price", "fill units", "fee", "transaction", "filled at (UTC)", "past fill rate % for this limit", "recurring line", "price guard (yes: presigned or tap; SOL, BTC, ETH)"]]],

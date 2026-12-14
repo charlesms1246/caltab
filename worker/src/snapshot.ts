@@ -7,7 +7,7 @@ import type { Cell, Sheets, Write } from "./google.ts";
 /** Read only to be used: nothing typed is written back over from them. */
 const INPUTS = [
   "_caltab!AF1", L.version, L.walletCell, L.runCell, L.drivers, L.positionsFrom, L.share, L.template, L.privateCalendar, L.follow,
-  L.stored, L.history, L.audit, L.alerts, L.watchState, L.known, L.repeats, "Policy!A1:B1",
+  L.fiat, L.stored, L.history, L.audit, L.alerts, L.watchState, L.known, L.repeats, "Policy!A1:B1",
 ];
 /**
  * Ticks, ids and sentences a person types that a step acts on, and formulas that follow this tick's
@@ -24,7 +24,7 @@ const unused = (range: string, asked: string[], have: Map<string, Cell[][]>) =>
   (range === L.orders && asked.includes(L.place) && have.has(L.place));
 
 /** Read in the same call only so that writing them again unchanged can be left out. */
-const OUTPUTS = [L.held, L.odds, L.watchStatus, L.hedges, "Policy!A2:E102", "Policy!G1", "Settings!C1", L.shareInUse, L.network, L.calendarNote];
+const OUTPUTS = [L.holdings, L.held, L.odds, L.watchStatus, L.hedges, "Policy!A2:E102", "Policy!G1", "Settings!C1", L.shareInUse, L.network, L.calendarNote];
 
 const column = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
 function box(range: string) {

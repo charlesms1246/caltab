@@ -121,7 +121,7 @@ function shares(cell: Cell | undefined, prefs?: Prefs) {
 export async function tick(s: Sheets, relay: Relay, cal: Calendar | null = null, hideLinks = false, sheetUrl = "", pages: Notion | null = null, surface = "sheet", prefs?: Prefs) {
   s = oneTick(s);
   const restored = await restore(s);
-  const [walletCell, runCell, rows, from, sharing, chosen, hidden, leader] = await s.get([L.walletCell, L.runCell, L.drivers, L.positionsFrom, L.share, L.template, L.privateCalendar, L.follow]);
+  const [walletCell, runCell, rows, from, sharing, chosen, hidden, leader, fiatCell] = await s.get([L.walletCell, L.runCell, L.drivers, L.positionsFrom, L.share, L.template, L.privateCalendar, L.follow, L.fiat]);
   // a calendar another setup writes on is left alone, and the sheet says so
   let calendarNote = "";
   if (cal) {
@@ -160,6 +160,14 @@ export async function tick(s: Sheets, relay: Relay, cal: Calendar | null = null,
     const distance = liq === null || !p.mark ? null : (liq / p.mark - 1) * 100;
     return [wallet, p.subaccount, p.market, p.size, p.entry, p.mark, p.unrealizedPnl, p.initialMargin, liq, distance];
   }));
+  // what each wallet holds, in the user's own currency; a wallet that cannot be valued is said, not guessed
+  const fiat = String(fiatCell?.[0]?.[0] ?? "").trim().toLowerCase() || "usd";
+  const unvalued: string[] = [];
+  const holdings: Cell[][] = [];
+  for (const w of wallets) {
+    const h = await relay(`/v1/holdings?network=${network === "mainnet" ? "mainnet" : "devnet"}&wallet=${encodeURIComponent(w)}&fiat=${encodeURIComponent(fiat)}`).catch((e) => (unvalued.push(`${w.slice(0, 4)}…: ${e.message}`), null));
+    for (const r of h?.rows ?? []) holdings.push([w, r.symbol, r.amount, r.priced ? r.price : "", r.priced ? r.value : "no price", r.weekPct ?? "", r.source, r.mint]);
+  }
   const accounts = states.flatMap(({ wallet, account }) => (account?.subaccounts ?? []).map((a: any) => [
     wallet, a.subaccount, a.effectiveCollateral, a.initialMargin,
     a.effectiveCollateral > 0 && a.initialMargin !== null ? (a.initialMargin / a.effectiveCollateral) * 100 : null,
@@ -173,8 +181,9 @@ export async function tick(s: Sheets, relay: Relay, cal: Calendar | null = null,
     [L.markets, block(markets.slice(0, 300), 300, 8)],
     [L.positions, block(positions.slice(0, 100), 100, 10)],
     [L.accounts, block(accounts.slice(0, 100), 100, 5)],
+    [L.holdings, block(holdings.slice(0, 100), 100, 8)],
     // what did not fit is said, not dropped quietly
-    ["Settings!C1", [[[markets.length > 300 && "markets cut at 300", positions.length > 100 && "positions cut at 100", accounts.length > 100 && "accounts cut at 100"].filter(Boolean).join("; ")]]],
+    ["Settings!C1", [[[markets.length > 300 && "markets cut at 300", positions.length > 100 && "positions cut at 100", accounts.length > 100 && "accounts cut at 100", holdings.length > 100 && "holdings cut at 100", ...unvalued].filter(Boolean).join("; ")]]],
   ];
   const [stored, history] = await s.get([L.stored, L.history]);
   // the last two hours of marks, oldest first, for the charts
