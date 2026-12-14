@@ -176,6 +176,8 @@ export function rowStore(file: string | DatabaseSync, linkSecret: string, public
       // a pump.fun coin: the USD limit becomes SOL per token once, so every rebuild signs the same bytes
       const coin = pump?.venue.markets.some((m) => m.symbol === market);
       if (network === "mainnet" && !coin) throw new RowError(400, "mainnet orders are for pump.fun coins, named by their address");
+      // a coin's order is signed in the owner's wallet at the time: nonce accounts, quick taps and keeper bonds are for another venue
+      if (coin && mode !== "sign") throw new RowError(400, "on a coin you sign each order in your wallet");
       if (coin) {
         if (old?.limit === row.limit && old.limitSol) row.limitSol = old.limitSol;
         else if (pump!.solUsd && pump!.solUsd > 0) row.limitSol = (Number(row.limit) / pump!.solUsd).toFixed(18);

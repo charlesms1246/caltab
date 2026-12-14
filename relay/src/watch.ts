@@ -385,7 +385,7 @@ export function run(rows: ReturnType<typeof rowStore>, rpc: Rpc<SolanaRpcApi>, v
     }
   }
 
-  void listen();
+  if (wsUrl) void listen();
   void go(false);
   return () => {
     stop.abort();

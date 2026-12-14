@@ -157,7 +157,8 @@ export async function tick(s: Sheets, relay: Relay, cal: Calendar | null = null,
   const orderNetwork = ordersOn === "mainnet" ? "mainnet" : network;
 
   const markets = Object.entries<any>(state.markets).map(([symbol, m]) => [
-    symbol, m.mark, m.index, serial(m.priceTime), m.fundingRatePct, m.fundingIntervalSeconds / 3600, serial(m.nextFundingTime), m.status,
+    // a coin has no funding and may have no price time: those cells stay empty rather than read 0 or 1970
+    symbol, m.mark, m.index, m.priceTime == null ? "" : serial(m.priceTime), m.fundingRatePct, m.fundingIntervalSeconds == null ? "" : m.fundingIntervalSeconds / 3600, m.nextFundingTime == null ? "" : serial(m.nextFundingTime), m.status,
   ]);
   const positions = states.flatMap(({ wallet, account }) => (account?.positions ?? []).map((p: any) => {
     // Phoenix reports -1 when there is no liquidation price.
