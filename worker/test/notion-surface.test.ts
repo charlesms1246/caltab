@@ -88,7 +88,7 @@ test("setup makes the databases once and keeps the orders database it finds", as
   assert.deepEqual(await setupNotion(w.call, "page", SECRET), w.sources);
   assert.equal(w.databases.length, 10);
   assert.ok(w.named("Caltab orders").properties.Mark);
-  assert.equal(w.rows("Settings").length, 5);
+  assert.equal(w.rows("Settings").length, 6);
   assert.deepEqual(await w.surface.settings(), { wallets: [], positions: "testnet" });
 });
 
@@ -406,4 +406,20 @@ test("a claim by another integration is seen where users can be read, and not wh
   w.accounts["a-person"] = "person";
   w.edit(line(), { Value: { rich_text: [{ plain_text: `abcabcabcabc ${7_000_000 + 62_500}` }] } }, "a-person");
   assert.equal(await w.surface.lease!(7_000_000 + 63_000), true, "a person's line is no claim");
+});
+
+test("Orders network: only the word Mainnet turns it on, and only if it is the owner's", async () => {
+  const w = await start();
+  const row = w.rows("Settings").find((p: any) => textOf(p.properties.Name) === "Orders network");
+  assert.ok(row, "the setting is made with the others");
+  assert.equal((await w.surface.settings()).ordersNetwork, undefined);
+  w.edit(row, { Value: { rich_text: [{ plain_text: "Testnet" }] } });
+  assert.equal((await w.surface.settings()).ordersNetwork, undefined);
+  w.edit(row, { Value: { rich_text: [{ plain_text: " Mainnet " }] } });
+  assert.equal((await w.surface.settings()).ordersNetwork, "mainnet");
+  // a stranger's edit is not the owner's word: the safe side, devnet, holds
+  w.edit(row, { Value: { rich_text: [{ plain_text: "Mainnet" }] } }, "stranger");
+  const left = await w.surface.settings();
+  assert.equal(left.ordersNetwork, undefined);
+  assert.match(left.skipped!.join(), /last edited by someone else/);
 });

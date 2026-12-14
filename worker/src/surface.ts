@@ -38,8 +38,10 @@ export type Settings = {
   skipped?: string[];
   /** public addresses; orders are for the first */
   wallets: string[];
-  /** which network positions are shown from; orders are always testnet */
+  /** which network positions are shown from */
   positions: "testnet" | "mainnet";
+  /** where orders are made: devnet unless the owner says Mainnet */
+  ordersNetwork?: "devnet" | "mainnet";
   /** a leader's fill feed to follow */
   follow?: string;
   /** calendar events then carry no size or price */

@@ -8,6 +8,7 @@ import { model, run } from "./engine.ts";
 import { key } from "./formula.ts";
 import { feePct, parseIntent, understand, type Hedge, type Order, type Parsed } from "./intent.ts";
 import { intentId } from "./intents.ts";
+import { withMints } from "./mints.ts";
 import { actionsFor, FINISHED, isLost, offer, relayRows, withdraw, type Known, type OrderBody, type Relay, type States, GUARDED, NO_GUARD } from "./orders-core.ts";
 import { limitPast, line, nextRun, occurrence, orderId, sizeOrder, testnetPositions } from "./recurring.ts";
 import { share } from "./share.ts";
@@ -17,8 +18,9 @@ import { MemoryRejected, type Answer, type AuditLine, type ModelCell, type Model
 import { repeating } from "./titles.ts";
 import { CONDITIONS, holds, reading } from "./watches.ts";
 
-const body = (wallet: string, o: Order): OrderBody => ({
+const body = (wallet: string, o: Order, ordersOn: "devnet" | "mainnet" = "devnet"): OrderBody => ({
   wallet, market: o.market, side: o.side, units: o.units, limitPrice: o.limit, notBefore: o.from, notAfter: o.to, mode: "sign", reduceOnly: o.reduceOnly, maxUnits: o.units,
+  ...(ordersOn === "mainnet" ? { network: "mainnet" as const } : {}),
 });
 
 /** The order fields a relay row carries, if this relay sends them. */
@@ -33,10 +35,10 @@ const TERMS = ["market", "side", "units", "limitPrice", "notBefore", "notAfter",
  * Puts a new order and reports it. One already there is put again only while it waits to be signed and
  * its words now say something else; one lost to another relay is left alone.
  */
-async function place(relay: Relay, states: States, id: string, wallet: string, order: Order, from: string): Promise<Answer> {
+async function place(relay: Relay, states: States, id: string, wallet: string, order: Order, from: string, ordersOn: "devnet" | "mainnet" = "devnet"): Promise<Answer> {
   const there = states.get(id);
   const was = fields(there);
-  const next = body(was?.wallet ?? wallet, order);
+  const next = body(was?.wallet ?? wallet, order, ordersOn);
   const changed = was !== null && TERMS.some((k) => was[k] !== next[k]);
   let { status, problem, state } = there && !(changed && there.status === "pending")
     ? { status: String(there.status), problem: changed ? "not changed: only an order still waiting to be signed can be" : "", state: there }
@@ -110,6 +112,21 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   const position = testnetPositions(relay, wallet, network, state);
   const states = await relayRows(relay);
   const markets = Object.keys(state.markets);
+  // where orders are made: devnet unless the owner says Mainnet. Orders on mainnet read their coins from mainnet,
+  // whichever network the positions come from, and a coin named by its mint is asked of the relay.
+  const ordersOn = settings?.ordersNetwork === "mainnet" ? ("mainnet" as const) : ("devnet" as const);
+  const fromChain = ordersOn === "mainnet" && network !== "mainnet" ? await attempt<any>(() => relay("/v1/state?network=mainnet"), state) : state;
+  const orderMarkets: Record<string, any> = { ...fromChain.markets };
+  const orderWorld = { ...world, markets: orderMarkets };
+  const orderNames = Object.keys(orderMarkets);
+  const enrich = async (texts: string[]) => {
+    const got = await withMints(relay, ordersOn, texts, { markets: orderMarkets });
+    for (const [name, m] of Object.entries<any>(got.markets)) {
+      if (name in orderMarkets) continue;
+      orderMarkets[name] = m;
+      orderNames.push(name);
+    }
+  };
 
   // memory that cannot be trusted is empty: nothing is withdrawn on its say-so
   // only a memory that is not ours counts as empty: one that could not be read fails the tick, or
@@ -126,6 +143,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   // null: which orders have a page is not known, so none is withdrawn, drafted or placed from the surface
   const here = await attempt<string[] | null>(() => surface.orderPages(), null);
   const written = (await cal?.written?.(now - 86_400_000)) ?? null;
+  if (written && settings) await enrich(written.map((e) => String(e.summary ?? "")));
   // an unsigned order whose page or event the owner removed is withdrawn
   const gone = here ? memory.pages.filter((id) => !here.includes(id)) : [];
   for (const [id, event] of written ? Object.entries(memory.events) : [])
@@ -141,7 +159,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   if (written && cal && settings) {
     for (const e of written) {
       if (e.recurrence) {
-        const got = repeating(e, now, markets);
+        const got = repeating(e, now, orderNames);
         if (got && "line" in got) {
           const [market, action, amount, every, time, window, before, limitPct, mode] = got.line as any[];
           fromEvents.push({ id: intentId("calendar", e.id), market, action, amount, every, time, window, before, limitPct, mode, on: true });
@@ -151,7 +169,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
         continue;
       }
       const held = Object.keys(memory.events).find((id) => memory.events[id] === e.id && live(states.get(id))) ?? "";
-      const made = await fromEvent(e, { relay, states, wallet, world, position, markets, now }, held, cal.private);
+      const made = await fromEvent(e, { relay, states, wallet, world: orderWorld, position, markets: orderNames, now, ordersOn }, held, cal.private);
       if (!made) continue;
       if (made.rowId) {
         // a moved event makes a new order: the one it held is not left waiting beside it
@@ -168,7 +186,9 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   for (const e of written ?? []) if (e.extendedProperties?.private?.caltabRow) onEvent[e.extendedProperties.private.caltabRow] = e.id;
   Object.assign(onEvent, memory.events);
 
-  for (const intent of settings && here ? await surface.intents() : []) {
+  const intentList = settings && here ? await surface.intents() : [];
+  await enrich(intentList.map((i) => i.words));
+  for (const intent of intentList) {
     if (intent.rowId && !intent.create) {
       const made = states.get(intent.rowId);
       const b = fields(made);
@@ -182,9 +202,9 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
     }
     let answer: Answer;
     try {
-      const parsed = parseIntent(intent.words, { now, markets, window: intent.window, priceOptional: true });
+      const parsed = parseIntent(intent.words, { now, markets: orderNames, window: intent.window, priceOptional: true });
       if ("ignore" in parsed) continue;
-      const order = "fix" in parsed ? parsed : await understand(parsed as Parsed, world, position);
+      const order = "fix" in parsed ? parsed : await understand(parsed as Parsed, orderWorld, position);
       if ("fix" in order) answer = { readback: `[NEEDS FIX] ${order.fix}`, status: "needs fix" };
       else if (!intent.create) answer = { readback: order.readback, status: "" };
       else if (!wallet) answer = { readback: order.readback, status: "set the wallet first" };
@@ -201,7 +221,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
         else {
           // the tick is cleared and the order named before it is offered, so a failure cannot offer a second one
           await surface.answer(intent.id, { readback: order.readback, status: "placing", rowId: id });
-          answer = await place(relay, states, id, wallet, order, surface.name);
+          answer = await place(relay, states, id, wallet, order, surface.name, ordersOn);
           // refused: the page names no order, and says why
           answer.rowId ??= "";
         }
@@ -214,6 +234,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
 
   // recurring lines: one ordinary order per period, never one made twice or caught up on
   const typed = settings && here ? await attempt<RecurringLine[] | null>(() => surface.lines(), null) : null;
+  await enrich([...(typed ?? [])].map((x) => x.market));
   let soonest: number | undefined;
   for (const spec of [...(typed ?? []), ...fromEvents]) {
     const say = async (text: string) => (typed?.some((x) => x.id === spec.id) ? surface.note(spec.id, text) : undefined);
@@ -235,7 +256,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
     }
     try {
       const id = orderId(spec.id, at);
-      const m = state.markets[l.market];
+      const m = orderMarkets[l.market];
       if (!wallet) throw new Error("set the wallet first");
       if (spec.guard && (l.mode !== "presigned" || !GUARDED.includes(l.market))) throw new Error(NO_GUARD);
       if (!m?.mark) throw new Error(`no market or price for ${l.market}`);
@@ -248,6 +269,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
           wallet, market: l.market, side, units: order.units, limitPrice: limit, notBefore: at, notAfter: at + l.window * 60_000, mode: l.mode, reduceOnly: l.action === "reduce",
           ...(typeof l.cap === "number" ? { maxUnits: l.cap } : {}),
           ...(spec.guard ? { pyth: true } : {}),
+          ...(ordersOn === "mainnet" ? { network: "mainnet" as const } : {}),
         }, fromEvents.some((x) => x.id === spec.id) ? "calendar" : surface.name);
         if (made.problem) throw new Error(made.problem);
       }
@@ -333,10 +355,10 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   return soonest;
 }
 
-type World = { relay: Relay; states: States; wallet: string; world: Parameters<typeof understand>[1]; position: (market: string) => Promise<number>; markets: string[]; now: number };
+type World = { relay: Relay; states: States; wallet: string; world: Parameters<typeof understand>[1]; position: (market: string) => Promise<number>; markets: string[]; now: number; ordersOn: "devnet" | "mainnet" };
 
 /** The owner's event title as an order: what to write on the event, or null when there is nothing new. */
-async function fromEvent(e: Written, { relay, states, wallet, world, position, markets, now }: World, held = "", hide = false) {
+async function fromEvent(e: Written, { relay, states, wallet, world, position, markets, now, ordersOn }: World, held = "", hide = false) {
   const hash = intentId(words(e.summary), e.start?.dateTime ?? "", e.end?.dateTime ?? "");
   if (e.extendedProperties?.private?.caltabWords === hash) return null;
   const window = { from: Date.parse(e.start?.dateTime ?? ""), to: Date.parse(e.end?.dateTime ?? "") };
@@ -352,7 +374,7 @@ async function fromEvent(e: Written, { relay, states, wallet, world, position, m
   if (!wallet) return answer("NEEDS FIX", "set the wallet first");
   const id = intentId("calendar", e.id, order.from);
   if (held && held !== id) return answer("NEEDS FIX", `not changed: this event's order is ${states.get(held).status}; cancel it from its link first`, held);
-  const placed = await place(relay, states, id, wallet, order, "calendar");
+  const placed = await place(relay, states, id, wallet, order, "calendar", ordersOn);
   return placed.rowId ? answer("PENDING", order.readback, placed.rowId) : answer("NEEDS FIX", placed.status);
 }
 

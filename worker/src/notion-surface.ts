@@ -90,7 +90,7 @@ export async function setupNotion(call: Call, page: string, secret: string): Pro
     have.push(...list.results.map((p: any) => str(p.properties.Name)));
     next = list.has_more ? list.next_cursor : "";
   } while (next);
-  for (const [name, value] of [["Wallet", ""], ["Positions", ""], ["Share model values", ""], ["Private calendar", ""], ["Follow feed", ""]]) {
+  for (const [name, value] of [["Wallet", ""], ["Positions", ""], ["Share model values", ""], ["Private calendar", ""], ["Follow feed", ""], ["Orders network", ""]]) {
     if (have.includes(name)) continue;
     const made = await call("POST", "/pages", { parent: { type: "data_source_id", data_source_id: sources.Settings }, properties: { Name: title(name), Value: rich(value) } });
     await call("PATCH", `/pages/${made.id}`, { properties: { Mark: rich(ownerMark(secret, made.id, JSON.stringify([name, value]))) } });
@@ -253,7 +253,7 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
       for (const page of await pages("Settings")) {
         const name = str(page.properties.Name);
         const value = str(page.properties.Value).trim();
-        if (!["Wallet", "Positions", "Share model values", "Private calendar", "Follow feed"].includes(name)) continue;
+        if (!["Wallet", "Positions", "Orders network", "Share model values", "Private calendar", "Follow feed"].includes(name)) continue;
         // one that is not proved the owner's is left out, so its default holds: that is the safe side
         // for every one of them, and the rest of the page still works
         try {
@@ -272,6 +272,8 @@ export function notionSurface(call: Call, sources: Databases, owner: string, sec
         ...(skipped.length && { skipped }),
         wallets: (values.Wallet ?? "").split(",").map((w) => w.trim()).filter(Boolean),
         positions: (left.has("Positions") ? "" : values.Positions || prefs?.positions)?.toLowerCase() === "mainnet" ? "mainnet" : "testnet",
+        // only the word Mainnet turns it on; a setting left out (not proved the owner's) stays devnet
+        ...(!left.has("Orders network") && values["Orders network"]?.trim().toLowerCase() === "mainnet" && { ordersNetwork: "mainnet" as const }),
         ...(share && { shareValues: true }),
         ...((left.has("Private calendar") || values["Private calendar"]?.toLowerCase() === "yes") && { privateCalendar: true }),
         ...(values["Follow feed"] && { follow: values["Follow feed"] }),

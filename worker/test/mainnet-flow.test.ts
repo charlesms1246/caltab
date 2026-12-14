@@ -66,7 +66,7 @@ async function world(gate: "shut" | "open") {
   // what the worker sends, as the relay sees it
   const puts: any[] = [];
   const client: Relay = async (path, method, body) => {
-    if (method === "PUT") puts.push(body);
+    if (method === "PUT" && path.startsWith("/v1/rows/")) puts.push(body);
     return plain(path, method, body);
   };
   return { server, client, puts, state: () => client("/v1/state?network=mainnet") };
@@ -165,6 +165,113 @@ test("Recurring and calendar titles: a coin named by its mint works the same", a
     const put = w.puts.at(-1);
     assert.deepEqual([put.market, put.units, put.network], [mint, 100000, "mainnet"]);
     assert.equal(status(c)[0], "pending", String(status(c)[1]));
+  } finally {
+    w.server.close();
+  }
+});
+
+// ---- the hosted runner (the Notion and dashboard path)
+
+import type { Answer, Intent, Surface } from "../src/surface.ts";
+import { runSurface } from "../src/runner.ts";
+
+function surfaceFor(ordersNetwork: "devnet" | "mainnet" | undefined, words: string[]) {
+  const answers = new Map<string, Answer>();
+  const intentList = new Map<string, Intent>(words.map((w, i) => [`p${i + 1}`, { id: `p${i + 1}`, words: w, create: true }]));
+  let memory = "";
+  const surface: Surface = {
+    name: "notion",
+    settings: async () => ({ wallets: [wallet], positions: "testnet", ...(ordersNetwork ? { ordersNetwork } : {}) }),
+    model: async () => [],
+    intents: async () => [...intentList.values()].map((i) => ({ ...i })),
+    answer: async (id, a) => {
+      answers.set(id, a);
+      if (a.rowId) Object.assign(intentList.get(id)!, { rowId: a.rowId, create: false });
+    },
+    placements: async () => [],
+    clearPlacement: async () => {},
+    publish: async () => {},
+    lines: async () => [],
+    watches: async () => [],
+    note: async () => {},
+    orderPages: async () => [],
+    memory: async () => memory,
+    remember: async (v) => void (memory = v),
+  };
+  return { surface, answers };
+}
+
+test("hosted runner: Orders network Mainnet and a coin named by its mint become a mainnet PUT, with the gate open", async () => {
+  const w = await world("open");
+  try {
+    const { surface, answers } = surfaceFor("mainnet", [`buy 100000 ${mint} at market`, `buy 100000 ${unknown} at market`]);
+    await runSurface(surface, w.client, null, Date.now());
+    const put = w.puts.at(-1);
+    assert.deepEqual([put.market, put.side, put.units, put.network], [mint, "buy", 100000, "mainnet"]);
+    assert.equal(answers.get("p1")!.status, "pending");
+    // a mint with no curve and no pool: the plain refusal, and nothing put for it
+    assert.match(answers.get("p2")!.readback, /^\[NEEDS FIX\] we can't find where this coin trades/);
+    assert.equal(w.puts.length, 1);
+  } finally {
+    w.server.close();
+  }
+});
+
+test("hosted runner: with the gate shut the owner sees the relay's sentence, not a crash; devnet sends no network", async () => {
+  const shut = await world("shut");
+  try {
+    const { surface, answers } = surfaceFor("mainnet", [`buy 100000 ${mint} at market`]);
+    await runSurface(surface, shut.client, null, Date.now());
+    assert.equal(shut.puts.at(-1).network, "mainnet");
+    assert.match(answers.get("p1")!.status, /mainnet isn't open yet/);
+  } finally {
+    shut.server.close();
+  }
+  // a devnet owner: the same words about a listed coin, and the body carries no network
+  const dev = await world("shut");
+  try {
+    const { surface } = surfaceFor(undefined, ["buy 1 SOL at market"]);
+    await runSurface(surface, dev.client, null, Date.now()).catch(() => {});
+    for (const put of dev.puts) assert.ok(!("network" in put), "a devnet row says nothing of the network");
+  } finally {
+    dev.server.close();
+  }
+});
+
+test("hosted runner: a calendar event and a recurring line naming a mint become mainnet PUTs", async () => {
+  const w = await world("open");
+  try {
+    // the event, in its own calendar
+    const me = "owner@example.com";
+    const CAL = "c@group.calendar.google.com";
+    const at = (min: number) => new Date(Math.ceil(Date.now() / 60_000) * 60_000 + min * 60_000).toISOString();
+    const store = new Map<string, any>([["e1", { id: "e1", summary: `Buy 100000 ${mint} at market`, status: "confirmed", creator: { email: me }, organizer: { email: CAL }, start: { dateTime: at(60) }, end: { dateTime: at(90) } }]]);
+    const cal = calendar(CAL, "sheet-1", async (method, url, body: any) => {
+      const id = url.split("/events/")[1];
+      if (method === "GET") return { items: [...store.values()].filter((e) => !url.includes("privateExtendedProperty") || e.extendedProperties?.private?.caltab === "sheet-1") };
+      if (method === "PATCH") Object.assign(store.get(id), body, { extendedProperties: { private: { ...store.get(id).extendedProperties?.private, ...body.extendedProperties?.private } } });
+      else if (method === "DELETE") store.delete(id);
+      else store.set(body.id, body);
+      return null;
+    }, me);
+    const { surface } = surfaceFor("mainnet", []);
+    await runSurface(surface, w.client, cal, Date.now());
+    const put = w.puts.at(-1);
+    assert.deepEqual([put.market, put.units, put.network], [mint, 100000, "mainnet"]);
+    assert.match(String(store.get("e1").extendedProperties?.private?.caltabRow), /^[0-9a-f]{12}$/);
+
+    // a recurring line: $1 every Sunday 06:00, run at 05:30 that day
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + ((7 - d.getUTCDay()) % 7 || 7));
+    d.setUTCHours(6, 0, 0, 0);
+    const line = { id: "a1b2c3d4e5f6", market: mint, action: "buy", amount: "$1", every: "sun", time: "06:00", window: 60, before: 60, limitPct: 1, mode: "sign", on: true };
+    const other = surfaceFor("mainnet", []);
+    other.surface.lines = async () => [line as never];
+    const before = w.puts.length;
+    await runSurface(other.surface, w.client, null, d.getTime() - 30 * 60_000);
+    assert.equal(w.puts.length, before + 1);
+    const again = w.puts.at(-1);
+    assert.deepEqual([again.market, again.side, again.units, again.network], [mint, "buy", Math.floor(1 / 1.8e-7), "mainnet"]);
   } finally {
     w.server.close();
   }
