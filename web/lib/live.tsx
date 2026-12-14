@@ -41,6 +41,8 @@ export const useReceipts = () => useRead("receipts", (s) => s.receipts(), 30_000
 export const useTelegram = (waiting = false) => useRead("telegram", (s) => s.telegram(), waiting ? 5_000 : undefined);
 export const useShare = () => useRead("feed", (s) => s.feed());
 
+export const useMarkets = (network: "testnet" | "mainnet") => useRead(`state:${network}`, (s) => s.state(network), 30_000);
+
 export function usePrices() {
   const network = useSettings().data?.positions;
   return useRead(network ? `state:${network}` : null, (s) => s.state(network!), 30_000);

@@ -3,6 +3,7 @@
 // The home page: one answer, what your coins are worth in your own money.
 import { useState } from "react";
 import { Grid, Panel, Problem, tone } from "@/components/dash/parts";
+import { Trade } from "@/components/dash/trade";
 import { link } from "@/components/site";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -46,6 +47,7 @@ export function Holdings() {
         <p className="text-4xl font-semibold tracking-tight tabular-nums">{h ? money(h.total, fiat) : <Skeleton className="h-10 w-48" />}</p>
         {unpriced > 0 && <p className="mt-1 text-sm text-muted-foreground">{unpriced} {unpriced === 1 ? "coin has" : "coins have"} no price we trust, so {unpriced === 1 ? "it isn't" : "they aren't"} counted.</p>}
       </section>
+      {network === "devnet" ? <Trade /> : <p className="text-sm text-muted-foreground">Trading with real money opens soon. You can already see what your real wallet holds.</p>}
       <Panel title="What you hold" flush>
         <Grid
           head={["Coin", "Amount", "Price", "Worth", "This week"]}

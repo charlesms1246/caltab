@@ -19,7 +19,9 @@ export type Row = {
   surface?: string | null;
   fill?: { price: number; units: number; fee: number; signature: string; time: number; url?: string; currency?: "SOL" } | null;
 };
-export type Market = { status: string; mark: number | null; index: number | null; fundingRatePct: number | null; fundingIntervalSeconds: number; nextFundingTime: number };
+export type Market = { status: string; mark: number | null; index: number | null; fundingRatePct: number | null; fundingIntervalSeconds: number | null; nextFundingTime: number | null; venue?: "pump"; mint?: string; takerFee?: number; tickSizeUsd?: number; lotSize?: number };
+/** A new order as the relay takes it; times are Unix milliseconds, the limit is US dollars per coin, fee included. */
+export type NewOrder = { wallet: string; market: string; side: "buy" | "sell"; units: number; limitPrice: number; notBefore: number; notAfter: number; mode: "sign"; reduceOnly: false; surface: "dashboard" };
 export type Position = { market: string; size: number | null; entry: number | null; mark: number | null; unrealizedPnl: number | null; liquidationPrice: number | null };
 export type State = { asOf: number; markets: Record<string, Market>; account: { positions: Position[] } | null };
 export type Network = "devnet" | "mainnet";
@@ -80,6 +82,8 @@ export interface CaltabApi {
   rows(): Promise<Row[]>;
   /** what the wallet holds, valued in `fiat` (devnet: coins priced from their pool; mainnet: by CoinGecko) */
   holdings(network: Network, fiat: string): Promise<Holdings>;
+  /** makes a pending order; its link opens the page where the wallet reviews and signs it */
+  order(id: string, order: NewOrder): Promise<Row>;
   /** counts, what is next, the latest fills, limits and connections, in one read */
   overview(): Promise<Overview>;
   /** prices and funding of every market, and the signed-in wallet's positions */
@@ -141,6 +145,7 @@ const live: CaltabApi = {
   me: () => call("/me"),
   rows: async () => (await call<{ rows: Row[] }>("/rows")).rows,
   holdings: (network, fiat) => call(`/holdings?network=${network}&fiat=${encodeURIComponent(fiat)}`),
+  order: (id, order) => call(`/rows/${id}`, "PUT", order),
   history: async (markets) => (await call<{ series: Record<string, [number, number][]> }>(`/markets/history?markets=${encodeURIComponent(markets.join(","))}&span=2h`)).series,
   receipts: async () => (await call<{ receipts: Receipt[] }>("/receipts")).receipts,
   feed: () => call("/feed"),
@@ -204,6 +209,9 @@ function sample(): CaltabApi {
     verify: async () => {},
     logout: async () => {},
     me: async () => ({ wallet: "" }),
+    order: async () => {
+      throw new Error("Sign in with your wallet to place an order");
+    },
     // sample numbers, labelled as such on the page
     holdings: async (network, fiat) => {
       const rate = fiat === "usd" ? 1 : 0.93;
