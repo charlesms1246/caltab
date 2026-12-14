@@ -1,14 +1,17 @@
 // Writes the pump.fun venue file from devnet: the program's fee recipient and first buyback recipient,
-// and for each listed coin its token program and creator. Read-only.
-//   node scripts/pump-venue.ts <venue file> <SYMBOL=mint>...
+// and for each listed coin its token program and creator. Read-only. Mainnet is read with
+// MAINNET_RPC_URL, or the public endpoint; nothing is signed or sent.
+//   node scripts/pump-venue.ts <venue file> [--mainnet] [SYMBOL=mint]...
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { address, getAddressDecoder } from "@solana/kit";
 import { bondingCurve, CURVE, GLOBAL } from "../src/pump.ts";
 import { patientRpc } from "../src/rpc.ts";
 
-const [file, ...coins] = process.argv.slice(2);
-if (!file) throw new Error("usage: pump-venue.ts <venue file> <SYMBOL=mint>...");
-const rpc = patientRpc("https://api.devnet.solana.com"); // fixed: devnet only
+const [file, ...rest] = process.argv.slice(2);
+const mainnet = rest.includes("--mainnet");
+const coins = rest.filter((a) => a !== "--mainnet");
+if (!file) throw new Error("usage: pump-venue.ts <venue file> [--mainnet] [SYMBOL=mint]...");
+const rpc = patientRpc(mainnet ? process.env.MAINNET_RPC_URL || "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com");
 const dec = getAddressDecoder();
 const read = async (a: string) => {
   const { value } = await rpc.getAccountInfo(address(a), { encoding: "base64" }).send();

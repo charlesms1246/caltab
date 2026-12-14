@@ -64,3 +64,9 @@ export async function expected(rpc: Rpc, mint: string, side: "buy" | "sell", tok
   const fee = (gross * r.feeBps) / 10_000n;
   return { sol: side === "buy" ? gross + fee : gross - fee, fee, feeBps: Number(r.feeBps) };
 }
+
+// A coin's price in SOL and the fee the program charges on it, or null when it has no pool.
+export async function poolInfo(rpc: Rpc, mint: string) {
+  const r = await reserves(rpc, mint);
+  return r && r.token > 0n ? { priceSol: Number(r.sol) / 1e9 / (Number(r.token) / 1e6), feeBps: Number(r.feeBps), pool: r.pool, program: r.program } : null;
+}

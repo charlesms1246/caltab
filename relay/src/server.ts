@@ -34,6 +34,7 @@ import type { PumpVenue } from "./pump.ts";
 import { expected } from "./pump-read.ts";
 import { describePump, pumpDifferences, pumpLines } from "./pump-review.ts";
 import { scale } from "./pump.ts";
+import { pumpMarkets } from "./pump-market.ts";
 import { holdings } from "./holdings.ts";
 import { poolPrice } from "./pump-read.ts";
 
@@ -61,6 +62,8 @@ export function relay(
     testVenue = null as Venue | null,
     // pump.fun coins listed beside the venue; their orders carry a SOL limit frozen when the row is first accepted.
     pump = null as PumpVenue | null,
+    // the coins listed on mainnet, read-only: users sign mainnet orders in their own wallets
+    pumpMainnet = null as PumpVenue | null,
     // Phoenix builder code, for Phoenix orders only; the test venue never carries it.
     builder = "",
     // The one other origin allowed to call /v1 from a browser (the Excel add-in). Closed when empty.
@@ -691,17 +694,21 @@ export function relay(
       const wallet = url.searchParams.get("wallet") ?? (as === "dashboard" ? tenant : null);
       if (wallet && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)) throw new RowError(400, "bad wallet");
       const network = url.searchParams.get("network") ?? "mainnet";
-      if (network !== "mainnet" && network !== "testnet") throw new RowError(400, "network is mainnet or testnet");
+      if (network !== "mainnet" && network !== "testnet" && network !== "devnet") throw new RowError(400, "network is mainnet or testnet");
       const symbols = url.searchParams.get("markets")?.split(",") ?? null;
-      const [list, stats, state] = await Promise.all([
+      // pump.fun coins of this network, valued in USD by CoinGecko's SOL price; a mark is null while SOL cannot be priced
+      const coins = network === "mainnet" ? pumpMainnet : pump;
+      const coinRpc = network === "mainnet" ? mainnetRpc : rpc;
+      const [list, stats, state, listed] = await Promise.all([
         cached("/v1/view/exchange/markets", 60_000),
         cached("/v1/markets/stats/latest", 2_000),
         wallet && network === "mainnet" ? cached(`/v1/trader/state/${wallet}`, 2_000) : null,
+        coins && coinRpc ? price("So11111111111111111111111111111111111111112").then((solUsd) => pumpMarkets(coinRpc, coins, solUsd, Date.now(), symbols)).catch(() => ({})) : {},
       ]);
       return {
         asOf: Date.now(),
         network,
-        markets: markets(list, stats.markets, symbols, Date.now()),
+        markets: { ...markets(list, stats.markets, symbols, Date.now()), ...listed },
         account: state ? account(state, list, stats.markets) : wallet && network === "testnet" ? await testnetAccount(wallet, stats.markets, rows) : null,
       };
     }
@@ -961,6 +968,7 @@ if (import.meta.main) {
     linkSecret,
     testVenue: venue,
     pump: pumpFile,
+    pumpMainnet: process.env.PUMP_MAINNET_FILE ? JSON.parse(readFileSync(process.env.PUMP_MAINNET_FILE, "utf8")) : null,
     builder: process.env.PHOENIX_BUILDER_CODE || "",
     addinOrigin: process.env.ADDIN_ORIGIN || "",
     icsFeedVersion: process.env.ICS_FEED_VERSION || "1",

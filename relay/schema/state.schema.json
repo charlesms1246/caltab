@@ -20,11 +20,14 @@
         "index": { "type": ["number", "null"] },
         "priceTime": { "type": ["integer", "null"] },
         "fundingRatePct": { "type": ["number", "null"], "description": "Current rate in percent per funding interval" },
-        "fundingIntervalSeconds": { "type": "integer" },
-        "nextFundingTime": { "type": "integer" },
+        "fundingIntervalSeconds": { "type": ["integer", "null"], "description": "Null for a spot coin, which has no funding" },
+        "nextFundingTime": { "type": ["integer", "null"], "description": "Null for a spot coin, which has no funding" },
         "takerFee": { "type": "number", "description": "Fraction of notional" },
         "tickSizeUsd": { "type": "number" },
-        "lotSize": { "type": "number", "description": "Smallest order step in base units" }
+        "lotSize": { "type": "number", "description": "Smallest order step in base units" },
+        "venue": { "type": "string", "description": "pump for a pump.fun coin; absent for a Phoenix market" },
+        "mint": { "type": "string", "description": "A pump.fun coin's mint" },
+        "priceSol": { "type": ["number", "null"], "description": "A pump.fun coin's pool price in SOL per token" }
       }
     },
     "account": {

@@ -116,3 +116,35 @@ test("a transaction with an extra instruction is refused", async () => {
   const message = guardedMessage({ owner: createNoopSigner(address(user)), lifetime, notBefore: 1n, notAfter: 2n, order: [getTransferSolInstruction({ source: createNoopSigner(address(user)), destination: address(venue.feeRecipient), amount: 1n }), ...(await pumpOrder(row, venue))], memo: "caltab:p1" });
   await assert.rejects(describePump(compileTransaction(message), venue), /./);
 });
+
+test("the market list: a coin in the markets shape, ticks at about 4 figures, nothing invented", async () => {
+  const { pumpMarkets, tickFor } = await import("../src/pump-market.ts");
+  const { bondingCurve, CURVE, GLOBAL } = await import("../src/pump.ts");
+  // a curve of 1 SOL against 1,000,000 tokens (virtual), and a global with 95 + 5 fee bps
+  const curve = Buffer.alloc(206);
+  curve.writeBigUInt64LE(1_000_000_000_000n, 8);
+  curve.writeBigUInt64LE(1_000_000_000n, 16);
+  const global = Buffer.alloc(1088);
+  global.writeBigUInt64LE(95n, 105);
+  global.writeBigUInt64LE(5n, 154);
+  const curveKey = await bondingCurve(mint);
+  const fake = { getAccountInfo: (a: string) => ({ send: async () => ({ value: a === curveKey ? { owner: CURVE, data: [curve.toString("base64"), "base64"] } : a === GLOBAL ? { owner: CURVE, data: [global.toString("base64"), "base64"] } : null }) }) } as never;
+  const list = (await pumpMarkets(fake, venue, 100, 1_800_000_000_000)) as Record<string, any>;
+  const m = list.DEMO;
+  assert.equal(m.venue, "pump");
+  assert.equal(m.priceSol, 1e-6); // 1 SOL / 1,000,000 tokens
+  assert.ok(Math.abs(m.mark - 1e-4) < 1e-16); // at 100 USD per SOL
+  assert.equal(m.takerFee, 0.01);
+  assert.equal(m.lotSize, 1);
+  assert.ok(Math.abs(m.tickSizeUsd - 1e-7) < 1e-19); // 4 figures of 1e-4
+  assert.equal(m.fundingIntervalSeconds, null);
+  assert.equal(m.nextFundingTime, null);
+  // SOL unpriced: no mark and no tick, not a guess
+  const blind = ((await pumpMarkets(fake, venue, null, 1)) as Record<string, any>).DEMO;
+  assert.deepEqual([blind.mark, blind.tickSizeUsd, blind.priceSol], [null, 0, 1e-6]);
+  // a coin with no pool says so
+  const none = ((await pumpMarkets({ getAccountInfo: () => ({ send: async () => ({ value: null }) }) } as never, venue, 100, 1)) as Record<string, any>).DEMO;
+  assert.deepEqual([none.status, none.mark, none.priceSol], ["no pool", null, null]);
+  assert.equal(tickFor(3.8e-7), 1e-10);
+  assert.equal(tickFor(150), 0.1);
+});
