@@ -50,7 +50,7 @@ const SCHEMA: Record<string, Record<string, object>> = {
     "Window minutes": num, "Create minutes before": num, "Limit %": num, Mode: options("sign", "presigned"), "Cap units": num, On: { checkbox: {} }, Guard: { checkbox: {} }, Status: words, Mark: words,
   },
   Watches: {
-    ...NAME, Market: words, Condition: options("price_above", "price_below", "funding_above", "funding_below", "liq_below", "pm_yes_above", "pm_yes_below", "time"),
+    ...NAME, Market: words, Condition: options("price_above", "price_below", "time"),
     Value: num, At: { date: {} }, Wallet: words, "Cooldown minutes": num, Paused: { checkbox: {} }, Note: words, Status: words, Mark: words,
   },
   [ORDERS]: { Intent: { title: {} }, When: { date: {} }, Create: { checkbox: {} }, Readback: words, Status: words, "Row id": words, "Sign link": { url: {} }, "Tx URL": { url: {} }, Mark: words },

@@ -80,7 +80,6 @@ const NOTES: Record<string, string> = {
   Recurring: "Each line adds one dated order per day or week.",
   Watches: "Tells you when a level is crossed. It never trades.",
   Alerts: "Watches that have fired, newest first.",
-  Odds: "Prediction-market odds, read only.",
   Audit: "Filled orders re-read from the chain through the relay.",
   Risk: "Funding, shocks and liquidation distance. Shock sizes in row 6 are yours to change.",
   Dashboard: "Charts of what the worker writes.",
@@ -136,10 +135,9 @@ const TABS: Record<string, Tab> = {
   },
   Watches: { group: "watch",
     header: [0], frozen: [1, 0], widths: [100, 110, 130, 100, 120, 80, 60, 160, 60, 60, 130, 90, 200], formats: [["K", "time"]],
-    lists: [["C", ["price_above", "price_below", "funding_above", "funding_below", "liq_below", "pm_yes_above", "pm_yes_below", "time"]]], checks: [["G", 50]], written: ["A", "I:M"],
+    lists: [["C", ["price_above", "price_below", "time"]]], checks: [["G", 50]], written: ["A", "I:M"],
   },
   Alerts: { group: "watch", header: [0], frozen: [1, 0], widths: [130, 100, 420, 130, 220], formats: [["A", "time"]], written: ["A:E"] },
-  Odds: { group: "risk", header: [0], frozen: [1, 0], widths: [260, 90, 60, 60, 420, 130], formats: [["C:D", "pct"], ["F", "time"]], written: ["B:F"] },
   Audit: { group: "audit", header: [1], frozen: [2, 1], widths: [110, 160, 70, 60, 80, 80, 360, 180], formats: [["E", "units", 2], ["F", "usd", 2]], written: ["A:H"] },
   Risk: { group: "risk",
     header: [5, 108], frozen: [0, 1], widths: [220, 120, 80, 80, 80, 80, 80, 90, 80, 90, 90, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80],
@@ -263,7 +261,6 @@ export function styleRequests(found: any[]): unknown[] {
   states("ModelCells", grid("ModelCells", 1, 200, 12), "$M2", [["ok", "green"]]);
   signed("ModelCells", grid("ModelCells", 1, 200, 8), "I2");
 
-  states("Odds", grid("Odds", 1, 50, 1), "$B2", [["live", "green"], ["resolved", "blue"], ["expired", "gray"], ["closed", "gray"], ["unfunded", "amber"]]);
   rule("Watches", grid("Watches", 1, 50, 10), "=ISNUMBER($K2)", tone("amber"));
   rule("Alerts", grid("Alerts", 1, 200, 2), '=$C2<>""', tone("amber", false));
 

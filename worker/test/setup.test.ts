@@ -157,18 +157,18 @@ test("a Policy write that fails does not stop the rest of the refresh", async ()
 });
 
 test("a copied template's empty tabs with our names are adopted and filled", async () => {
-  const w = sheet({}, ["Sheet1", "_caltab", "Drivers", "Odds"]);
+  const w = sheet({}, ["Sheet1", "_caltab", "Drivers", "Watches"]);
   assert.equal(await ensure(w.m.sheets), true);
   assert.equal(w.m.cells.get("Drivers!A1"), "name");
   assert.equal(w.m.cells.get("_caltab!AP1"), VERSION);
-  assert.match(String(w.m.cells.get("Odds!A1")), /^market id/);
+  assert.equal(w.m.cells.get("Watches!A1"), "id");
   assert.deepEqual(w.sheets.map((s) => s.properties.title).sort(), [...TABS, "Sheet1"].sort());
   assert.ok(w.batches.flat().some((r) => r.updateSheetProperties?.fields === "hidden" && r.updateSheetProperties.properties.sheetId === 1));
 });
 
 test("a tab with our name that holds anything, anywhere, is still refused", async () => {
-  for (const cell of ["Drivers!AB500", "_caltab!B7", "Odds!A2"]) {
-    const w = sheet({ [cell]: "mine" }, ["Sheet1", "_caltab", "Drivers", "Odds"]);
+  for (const cell of ["Drivers!AB500", "_caltab!B7", "Watches!A2"]) {
+    const w = sheet({ [cell]: "mine" }, ["Sheet1", "_caltab", "Drivers", "Watches"]);
     await assert.rejects(ensure(w.m.sheets), new RegExp(`own tab called "${cell.split("!")[0]}"`));
     assert.equal(w.batches.length, 0);
     assert.deepEqual([...w.m.cells], [[cell, "mine"]]);
@@ -192,4 +192,18 @@ test("the Settings tab says where prices come from", async () => {
   const { CONTENT } = await import("../template/template.ts");
   const row = CONTENT.find(([range]) => range === "Settings!A11:B11");
   assert.equal(row?.[1][0][0], "Prices: Data by CoinGecko (coingecko.com)");
+});
+
+test("the template speaks of coins: a coin example, one way to sign, no prediction-market tab, price and time watches only", async () => {
+  const { CONTENT, TABS: tabs } = await import("../template/template.ts");
+  const { CONDITIONS } = await import("../src/watches.ts");
+  const head = (range: string) => CONTENT.find(([r]) => r === range)![1][0];
+  assert.equal(head("Intents!A1:E1")[0], "say it, e.g. buy 100000 PULSE at market");
+  assert.ok(!tabs.includes("Odds"));
+  assert.ok(!CONTENT.some(([r]) => r.startsWith("Odds!")));
+  const orders = head("Orders!A1:U1");
+  assert.equal(orders[7], "mode (sign)");
+  assert.equal(orders[20], "", "the price guard column has no header: it is not used for coins");
+  assert.deepEqual(CONDITIONS, ["price_above", "price_below", "time"]);
+  assert.match(String(head("Watches!A1:M1")[2]), /^condition \(price_above\/below, time\)$/);
 });

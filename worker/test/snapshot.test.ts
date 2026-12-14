@@ -94,12 +94,12 @@ test("an idle tick sends no write that would change nothing, and ends up the sam
 test("a changed value is written, and one that changed and changed back is too", async () => {
   const w = await sheet();
   const s = snapshot(w.counted);
-  await s.get(["Odds!B2:F51"]);
+  await s.get(["Watches!I2:M51"]);
   w.count.writes = 0;
-  await s.set([["Odds!B2:C2", [["", ""]]]]);
+  await s.set([["Watches!I2:J2", [["", ""]]]]);
   assert.equal(w.count.writes, 0);
-  await s.set([["Odds!B2:C2", [["live", 0.4]]]]);
-  await s.set([["Odds!B2:C2", [["", ""]]]]);
+  await s.set([["Watches!I2:J2", [["live", 0.4]]]]);
+  await s.set([["Watches!I2:J2", [["", ""]]]]);
   assert.equal(w.count.writes, 2);
-  assert.equal(w.m.cells.get("Odds!B2"), "");
+  assert.equal(w.m.cells.get("Watches!I2"), "");
 });

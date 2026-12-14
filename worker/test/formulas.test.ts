@@ -78,7 +78,7 @@ async function workbook(from: "testnet" | "mainnet") {
   await m.sheets.set(CONTENT);
   for (const [k, v] of Object.entries({
     "Model!B1": 58.84, "Settings!B1": wallet, "Settings!B2": true, "Settings!B3": from, "Drivers!A2": "sol", "Drivers!B2": "Model!B1",
-    "Drivers!C2": "continuous", "Drivers!D2": 1, "Drivers!E2": "Model!B2", "Drivers!F2": "SOL", "Drivers!G2": "none", "Odds!A2": "POLY-1",
+    "Drivers!C2": "continuous", "Drivers!D2": 1, "Drivers!E2": "Model!B2", "Drivers!F2": "SOL", "Drivers!G2": "none",
   }))
     m.cells.set(k, v);
   const now = Date.now();

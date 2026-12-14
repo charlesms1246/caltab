@@ -7,7 +7,8 @@ import type { Calendar } from "./calendar.ts";
 import type { ApiError, Cell, Sheets, Write } from "./google.ts";
 import { safeLink, type Relay } from "./orders.ts";
 
-export const CONDITIONS = ["price_above", "price_below", "funding_above", "funding_below", "liq_below", "pm_yes_above", "pm_yes_below", "time"];
+// the conditions a coin has: its price, and a time. Funding, liquidation and prediction markets belong to other venues.
+export const CONDITIONS = ["price_above", "price_below", "time"];
 const serial = (t: number) => t / 86_400_000 + 25_569;
 const ms = (v: number) => Math.round((v - 25_569) * 86_400) * 1000;
 

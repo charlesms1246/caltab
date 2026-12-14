@@ -38,7 +38,7 @@ export function fake(constants: Record<string, Cell>, formulas: Record<string, (
     async clear(ranges) {
       for (const r of ranges) cells.delete(r);
     },
-    meta: async () => ({ sheets: ["Settings", "Drivers", "Orders", "Audit", "Odds", "Intents", "Model"].map((title) => ({ properties: { title } })) }),
+    meta: async () => ({ sheets: ["Settings", "Drivers", "Orders", "Audit", "Intents", "Model"].map((title) => ({ properties: { title } })) }),
     update: async () => ({}),
   };
   return { sheets, cells, value };

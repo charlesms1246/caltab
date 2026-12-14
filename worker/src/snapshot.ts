@@ -14,7 +14,7 @@ const INPUTS = [
  * own marks: taken from the early read only while empty or unticked, so the step then does nothing.
  * Never a range that is written back or searched for a free row (watches, recurring): always fresh.
  */
-const IF_EMPTY = [L.place, L.reverify, L.oddsIds, L.intents, L.model];
+const IF_EMPTY = [L.place, L.reverify, L.intents, L.model];
 /**
  * The order rows, read beside a step's own rows: used from the early read only when that step has
  * none (no intent, no hedge ticked) and so does not look at them.
@@ -24,7 +24,7 @@ const unused = (range: string, asked: string[], have: Map<string, Cell[][]>) =>
   (range === L.orders && asked.includes(L.place) && have.has(L.place));
 
 /** Read in the same call only so that writing them again unchanged can be left out. */
-const OUTPUTS = [L.holdings, L.held, L.odds, L.watchStatus, L.hedges, "Policy!A2:E102", "Policy!G1", "Settings!C1", L.shareInUse, L.network, L.calendarNote];
+const OUTPUTS = [L.holdings, L.held, L.watchStatus, L.hedges, "Policy!A2:E102", "Policy!G1", "Settings!C1", L.shareInUse, L.network, L.calendarNote];
 
 const column = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
 function box(range: string) {

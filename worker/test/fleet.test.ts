@@ -128,7 +128,7 @@ test("once a minute's Google calls are spent, further sheets wait for the next m
   const w = world(list, {
     now: () => now,
     runSheet: async (s, _r, _c, ref) => {
-      for (let i = 0; i < 12; i++) await s.get(["Odds!A2:A51"], "FORMULA");
+      for (let i = 0; i < 12; i++) await s.get(["Watches!A2:A51"], "FORMULA");
       ran.push(ref);
     },
   });

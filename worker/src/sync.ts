@@ -11,7 +11,6 @@ import type { Calendar } from "./calendar.ts";
 import { placeHedges, syncOrders, type Relay } from "./orders.ts";
 import { intents } from "./intents.ts";
 import { notionIntents, type Notion } from "./notion.ts";
-import { odds } from "./odds.ts";
 import { titles } from "./titles.ts";
 import { watches } from "./watches.ts";
 import { recurring } from "./recurring.ts";
@@ -23,7 +22,7 @@ import { policyTab } from "./policy.ts";
 import type { HedgeResult, Prefs } from "./surface.ts";
 
 const CELL = /^('[^']+'|[A-Za-z0-9_ ]+)!\$?[A-Z]{1,3}\$?[0-9]{1,7}$/;
-const MANAGED = new Set(["_caltab", "Settings", "Risk", "Drivers", "Orders", "Audit", "Recurring", "Odds", "Intents", "Watches", "Alerts", "Dashboard", "ModelCells", "Policy"]);
+const MANAGED = new Set(["_caltab", "Settings", "Risk", "Drivers", "Orders", "Audit", "Recurring", "Intents", "Watches", "Alerts", "Dashboard", "ModelCells", "Policy"]);
 // sheet names are not case sensitive
 const managed = new Set([...MANAGED].map((t) => t.toLowerCase()));
 
@@ -234,7 +233,6 @@ export async function tick(s: Sheets, relay: Relay, cal: Calendar | null = null,
   // after the orders, so what they take is counted
   await policyTab(s, relay).catch((e) => console.error(reason(e)));
   await audit(s, relay, state.markets);
-  await odds(s, relay);
   await watches(s, relay, cal, state, positions, sheetUrl, Date.now());
   const followed = String(leader?.[0]?.[0] ?? "").trim();
   if (followed) {
