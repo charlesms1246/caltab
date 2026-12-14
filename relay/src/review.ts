@@ -58,7 +58,7 @@ ${advice === "failed" ? "<p>We couldn't check this token right now. You can stil
 <style>
 ${STYLE}
 </style>
-<h1>Order ${esc(row.id)}</h1><p>${row.network === "mainnet" ? "Mainnet: real money" : "Testnet"}</p>
+<h1>Order ${esc(row.id)}</h1><p>${row.network === "mainnet" ? "Mainnet: real money" : "Devnet: test coins, no real money"}</p>
 ${before}
 ${problems.length ? `<p class="bad" role="alert">Do not sign. This transaction differs from the row: ${esc(problems.join(", "))}.</p>` : ""}
 <table>${plain ? `<tbody>

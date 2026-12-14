@@ -46,7 +46,7 @@ test("a liquidation price of -1 is null", () => {
 test("health answers without a token and says nothing about rows", async () => {
   const { status, body } = await call("/health", "");
   assert.equal(status, 200);
-  assert.deepEqual(body, { ok: true, network: "testnet", signing: false });
+  assert.deepEqual(body, { ok: true, network: "devnet", signing: false });
 });
 
 test("every answer carries nosniff and strict transport security", async () => {

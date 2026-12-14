@@ -804,7 +804,7 @@ export function relay(
         count(`feed:${caller()}`, 60);
         return send(200, fillsFeed(followed[1], followed[2]));
       }
-      if (url.pathname === "/health") return send(200, { ok: true, network: "testnet", signing: Boolean((testVenue || pump) && rpc) });
+      if (url.pathname === "/health") return send(200, { ok: true, network: "devnet", signing: Boolean((testVenue || pump) && rpc) });
       if (url.pathname === "/sign.js" || url.pathname === "/quick.js") return reply(200, "text/javascript; charset=utf-8", readFileSync(new URL(`../public${url.pathname}`, import.meta.url), "utf8"));
       if (url.pathname === "/icon.svg") return reply(200, "image/svg+xml", ICON);
       const feed = url.pathname.match(/^\/v1\/ics\/(?:([1-9A-HJ-NP-Za-km-z]{32,44})\/)?([A-Za-z0-9_-]{1,64})\.ics$/);
