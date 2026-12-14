@@ -17,7 +17,6 @@ const TABLES: Record<string, string> = {
   connections: "id TEXT PRIMARY KEY, tenant TEXT NOT NULL, body TEXT NOT NULL",
   events: "tenant TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, text TEXT NOT NULL",
   made: "tenant TEXT NOT NULL, at INTEGER NOT NULL",
-  mandates: "tenant TEXT NOT NULL, address TEXT NOT NULL, until TEXT, PRIMARY KEY (tenant, address)",
   sessions: "hash TEXT PRIMARY KEY, tenant TEXT NOT NULL, expires INTEGER NOT NULL",
   tokens: "id TEXT PRIMARY KEY, tenant TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL, created INTEGER NOT NULL",
 };

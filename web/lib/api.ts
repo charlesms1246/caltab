@@ -58,16 +58,6 @@ export type Receipt = Pick<Row, "id" | "market" | "side" | "units" | "status" | 
 /** The public list of recent fills, off unless its owner turns it on. */
 export type Feed = { on: boolean; url: string | null };
 export type Telegram = { available: boolean; linked: boolean; bot: string | null };
-/** What a watched mandate holds on chain. Amounts are whole numbers in quote lots (a millionth of a dollar), sent as strings. */
-export type Mandate = {
-  owner: string; agent: string; id: number; maxOrder: string; maxDay: string; maxTotal: string; spentToday: string; spentTotal: string;
-  /** the UTC day the day's spending counts for, in days since 1970 */
-  day: string; expires: number; revoked: boolean; sides: ("buy" | "sell")[]; reduceOnly: boolean; bandBps: number; parent: string | null;
-};
-/** A mandate the owner watches; `mandate` is null when the chain could not be read just now. */
-/** What the relay is watching, and how many orders it saw but could not read yet. */
-export type Mandates = { unread: number; mandates: Watched[] };
-export type Watched = { address: string; mandate: Mandate | null };
 export type Deleted = { removed: number; kept: { id: string; why: string }[] };
 
 export interface CaltabApi {
@@ -108,10 +98,6 @@ export interface CaltabApi {
   limits(): Promise<{ policy: Limits; today: Today }>;
   saveLimits(policy: Limits): Promise<void>;
   watches(): Promise<Watch[]>;
-  mandates(): Promise<Mandates>;
-  /** the service checks on chain that the mandate is this wallet's */
-  watchMandate(address: string): Promise<void>;
-  unwatchMandate(address: string): Promise<void>;
   settings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;
   agent(): Promise<AgentLimits>;
@@ -163,12 +149,6 @@ const live: CaltabApi = {
   limits: () => call("/policy"),
   saveLimits: (policy) => done("/policy", "PUT", policy),
   watches: async () => (await call<{ watches: Watch[] }>("/watches")).watches,
-  mandates: async () => {
-    const got = await call<Partial<Mandates>>("/mandates");
-    return { unread: got.unread ?? 0, mandates: got.mandates ?? [] };
-  },
-  watchMandate: (address) => done(`/mandates/${address}`, "PUT"),
-  unwatchMandate: (address) => done(`/mandates/${address}`, "DELETE"),
   settings: () => call("/settings"),
   saveSettings: (settings) => done("/settings", "PUT", settings),
   agent: async () => (await call<{ agent: AgentLimits }>("/agent")).agent,
@@ -267,19 +247,6 @@ function sample(): CaltabApi {
       { id: "000000000005", market: "SOL", condition: "price_below", value: 55, paused: false, lastFired: null },
       { id: "000000000006", market: "BTC", condition: "funding_above", value: 0.01, paused: true, lastFired: at(-30) },
     ],
-    mandates: async () => ({ unread: 0, mandates: [{
-      address: "SampLeMandate1111111111111111111111111111111",
-      mandate: {
-        owner: "sample", agent: "SampLeAgent11111111111111111111111111111111", id: 1, maxOrder: "100000000", maxDay: "300000000", maxTotal: "1000000000",
-        spentToday: "59500000", spentTotal: "119000000", day: String(Math.floor(at(0) / 86_400_000)), expires: Math.floor(at(24 * 7) / 1000), revoked: false, sides: ["buy", "sell"], reduceOnly: false, bandBps: 200, parent: null,
-      },
-    }] }),
-    watchMandate: async () => {
-      throw new Error("This is sample data. Sign in to watch your own.");
-    },
-    unwatchMandate: async () => {
-      throw new Error("This is sample data. Sign in to watch your own.");
-    },
     settings: async () => settings,
     saveSettings: async (next) => void (settings = next),
     agent: async () => agent,

@@ -29,7 +29,6 @@ export const useEvents = () => useRead("events", (s) => s.events(), 30_000);
 export const useConnections = (waiting = false) => useRead("connections", (s) => s.connections(), waiting ? 20_000 : undefined);
 export const useLimits = () => useRead("limits", (s) => s.limits());
 export const useWatches = () => useRead("watches", (s) => s.watches());
-export const useMandates = () => useRead("mandates", (s) => s.mandates(), 30_000);
 export const useSettings = () => useRead("settings", (s) => s.settings());
 export const useAgent = () => useRead("agent", (s) => s.agent());
 export const useTokens = () => useRead("tokens", (s) => s.tokens());

@@ -11,9 +11,7 @@
     "pretest": "npm run build",
     "start": "node --dns-result-order=ipv4first src/server.ts",
     "test": "node --test --test-timeout=60000 --test-force-exit test/*.test.ts",
-    "test:validator": "scripts/validator-test.sh",
-    "test:rise": "scripts/rise-test.sh",
-    "test:duty": "scripts/duty-test.sh"
+    "test:rise": "scripts/rise-test.sh"
   },
   "dependencies": {
     "@ellipsis-labs/rise": "^0.14.1",

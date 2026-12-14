@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, ArrowLeft, Bell, CandlestickChart, ChevronsUpDown, Gauge, LayoutDashboard, LogIn, Plug, Settings, ShieldCheck, Zap } from "lucide-react";
+import { Activity, ArrowLeft, Bell, CandlestickChart, ChevronsUpDown, Gauge, LayoutDashboard, LogIn, Plug, Settings, Zap } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { askSignIn } from "@/components/dashboard";
@@ -13,7 +13,7 @@ import { href, SECTIONS, type Section } from "@/lib/sections";
 import { short } from "@/lib/site";
 import { readMe, signOut, useAddress } from "@/lib/wallet";
 
-const ICONS = { overview: LayoutDashboard, markets: CandlestickChart, connections: Plug, orders: Activity, quick: Zap, limits: Gauge, watches: Bell, mandates: ShieldCheck, settings: Settings };
+const ICONS = { overview: LayoutDashboard, markets: CandlestickChart, connections: Plug, orders: Activity, quick: Zap, limits: Gauge, watches: Bell, settings: Settings };
 
 function Item({ id, active }: { id: Section; active: Section }) {
   const { setOpenMobile } = useSidebar();
