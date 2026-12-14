@@ -28,7 +28,7 @@ const signLinks = (signUrl: string) => {
 <a class="go" href="${esc(signUrl)}">Use a wallet in this browser</a>`;
 };
 
-export async function page(row: Row & { mode?: string }, view: View | null, problems: string[], walletUrl: string | null, note: string, signUrl: string | null = null, plain: [string, string][] | null = null, advice: Check | "failed" | null = null) {
+export async function page(row: Row & { mode?: string; network?: string }, view: View | null, problems: string[], walletUrl: string | null, note: string, signUrl: string | null = null, plain: [string, string][] | null = null, advice: Check | "failed" | null = null) {
   const lines: [string, unknown, unknown][] = [
     ["Market", row.market, view?.market],
     ["Side", row.side, view?.side],
@@ -55,7 +55,7 @@ ${advice === "failed" ? "<p>We couldn't check this token right now. You can stil
 <style>
 ${STYLE}
 </style>
-<h1>Order ${esc(row.id)}</h1><p>Testnet</p>
+<h1>Order ${esc(row.id)}</h1><p>${row.network === "mainnet" ? "Mainnet: real money" : "Testnet"}</p>
 ${before}
 ${problems.length ? `<p class="bad" role="alert">Do not sign. This transaction differs from the row: ${esc(problems.join(", "))}.</p>` : ""}
 <table>${plain ? `<tbody>

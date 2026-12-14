@@ -54,7 +54,7 @@ export async function readFill(rpc: Rpc<SolanaRpcApi>, signature: Signature, row
     const fees = [at[1], at[row.side === "buy" ? 9 : 8], at.at(-1)!].map(change).reduce((a, b) => a + b, 0n);
     const moved = curve < 0n ? -curve : curve;
     const units = Number(row.units);
-    return { price: Number(moved) / 1e9 / units, units, fee: Number(fees) / 1e9, currency: "SOL" as const, signature: signature as string, url: `https://explorer.solana.com/tx/${signature}?cluster=devnet`, time: Number(tx.blockTime) * 1000 };
+    return { price: Number(moved) / 1e9 / units, units, fee: Number(fees) / 1e9, currency: "SOL" as const, signature: signature as string, url: `https://explorer.solana.com/tx/${signature}${row.network === "mainnet" ? "" : "?cluster=devnet"}`, time: Number(tx.blockTime) * 1000 };
   }
 
   // only a line the venue itself logged counts
@@ -272,7 +272,14 @@ async function settle(row: Stored, rows: ReturnType<typeof rowStore>, rpc: Rpc<S
   if (now > deadline + GRACE && row.status !== "missed") save({ duty: seen(held ? "open" : "spent"), status: "missed" });
 }
 
+// A mainnet row's coin was read when it was accepted; its fill is read against that coin.
+export const withCoin = (venue: Venue, row: Stored): Venue => (row.coin && venue.pump ? { ...venue, pump: { ...venue.pump, markets: [row.coin] } } : venue);
+
+// The venue the mainnet pass reads with: pump.fun fills only, so the Phoenix part is empty.
+export const mainnetVenue = (pump: Venue["pump"] | null): Venue => ({ exchange: { programId: "", globalConfig: "", perpAssetMap: "", globalTraderIndex: [], activeTraderBuffer: [] }, markets: [], pump: pump ?? undefined });
+
 // One pass. `scanWallets` also looks through wallet histories, which costs a request per waiting row.
+// A pass reads one network: a row on the other is never looked up here, so it can never be marked missed here.
 export async function tick(
   rows: ReturnType<typeof rowStore>,
   rpc: Rpc<SolanaRpcApi>,
@@ -280,8 +287,9 @@ export async function tick(
   now = Math.floor(Date.now() / 1000),
   scanWallets = true,
   bonded: Bonded | null = null,
+  network: "devnet" | "mainnet" = "devnet",
 ) {
-  const all = rows.active();
+  const all = rows.active().filter((r) => (r.network ?? "devnet") === network);
   const due = all.filter((r) => r.mode !== "bonded" && now >= r.notBefore);
   // a bonded order goes out through its keeper, and its duty account says what happened
   if (bonded) await Promise.all(all.filter((r) => r.mode === "bonded").map((row) => settle(row, rows, rpc, venue, now, bonded).catch((e) => console.error(`row ${row.id}: ${e.message}`))));
@@ -294,8 +302,8 @@ export async function tick(
       try {
         const change =
           row.status === "pending"
-            ? await scan(row, rpc, venue, now > row.notAfter + GRACE)
-            : await advance(row, rpc, venue, now, chain!.seen.get(row), chain!.nonces.get(row)!);
+            ? await scan(row, rpc, withCoin(venue, row), now > row.notAfter + GRACE)
+            : await advance(row, rpc, withCoin(venue, row), now, chain!.seen.get(row), chain!.nonces.get(row)!);
         if (change) rows.save(row.id, row.status, change as Partial<Stored>, row.v, row.tenant);
       } catch (e) {
         console.error(`row ${row.id}: ${(e as Error).message}`);
@@ -306,7 +314,7 @@ export async function tick(
 
 // Runs the passes. A websocket notice of any venue transaction triggers one at once, so a fill is seen
 // when it is confirmed; the one-second timer sends due orders and covers a dropped socket.
-export function run(rows: ReturnType<typeof rowStore>, rpc: Rpc<SolanaRpcApi>, venue: Venue, wsUrl: string, bonded: Bonded | null = null) {
+export function run(rows: ReturnType<typeof rowStore>, rpc: Rpc<SolanaRpcApi>, venue: Venue, wsUrl: string, bonded: Bonded | null = null, mainnet: { rpc: Rpc<SolanaRpcApi>; venue: Venue } | null = null) {
   const stop = new AbortController();
   let pass = 0;
   let busy = false;
@@ -322,7 +330,10 @@ export function run(rows: ReturnType<typeof rowStore>, rpc: Rpc<SolanaRpcApi>, v
     clearTimeout(timer);
     try {
       // wallet histories cost a request per waiting row: on a notice, else every fifth pass
-      await tick(rows, rpc, venue, undefined, woken || pass++ % 5 === 0, bonded);
+      const wallets = woken || pass++ % 5 === 0;
+      await tick(rows, rpc, venue, undefined, wallets, bonded);
+      // mainnet rows are read on mainnet, on the same timer
+      if (mainnet) await tick(rows, mainnet.rpc, mainnet.venue, undefined, wallets, null, "mainnet");
     } catch (e) {
       console.error(`watch: ${(e as Error).message}`);
     }

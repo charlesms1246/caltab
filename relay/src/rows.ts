@@ -5,16 +5,17 @@ import { logEvent, openDb } from "./db.ts";
 import { FEEDS } from "./pyth.ts";
 import { address, type Base64EncodedWireTransaction, type Signature } from "@solana/kit";
 import { invalid, type Row, type Venue } from "./order.ts";
-import { pumpInvalid, type PumpVenue } from "./pump.ts";
+import { pumpInvalid, type PumpMarket, type PumpVenue } from "./pump.ts";
 import { MAX_TAP_SECONDS } from "./quick.ts";
 import { badPolicy, breach, sentence, usage, utcDay, type Counted, type Policy } from "./policy.ts";
 
 export type Duty = { account: string; payout: string; state?: string; openUntil?: string };
 export type Signed = { wire: Base64EncodedWireTransaction; nonceAccount: string; nonce: string; signature: Signature };
-export type Stored = Row & { mode: "sign" | "presigned" | "tap" | "bonded"; status: string; duty?: Duty; tappedAt?: number; fill: Fill | null; signed?: Signed; offeredUntil?: number; movedAt?: number; v?: number; ran?: boolean; account?: string; source?: "agent"; own?: boolean; surface?: string; connection?: string; tenant?: string; savedAt?: number; hedge?: { key: string; swing: number }; mandate?: string };
+// coin: a mainnet row keeps the coin as it was read when the row was accepted, so its fill can be read later
+export type Stored = Row & { network?: "mainnet"; coin?: PumpMarket; mode: "sign" | "presigned" | "tap" | "bonded"; status: string; duty?: Duty; tappedAt?: number; fill: Fill | null; signed?: Signed; offeredUntil?: number; movedAt?: number; v?: number; ran?: boolean; account?: string; source?: "agent"; own?: boolean; surface?: string; connection?: string; tenant?: string; savedAt?: number; hedge?: { key: string; swing: number }; mandate?: string };
 
 // own: the agent made this row and it still has the agent's terms
-const TERMS = ["wallet", "market", "side", "units", "limit", "notBefore", "notAfter", "mode", "reduceOnly", "pyth", "limitSol"] as const;
+const TERMS = ["wallet", "market", "side", "units", "limit", "notBefore", "notAfter", "mode", "reduceOnly", "pyth", "limitSol", "network"] as const;
 
 // how long an offered transaction can still land: a little over a blockhash's life
 const OFFER_MS = 150_000;
@@ -33,7 +34,7 @@ export class RowError extends Error {
   }
 }
 
-const FIELDS = ["wallet", "market", "side", "units", "limitPrice", "notBefore", "notAfter", "mode", "reduceOnly", "maxUnits", "pyth"];
+const FIELDS = ["wallet", "market", "side", "units", "limitPrice", "notBefore", "notAfter", "mode", "reduceOnly", "maxUnits", "pyth", "network"];
 
 // Bound to one tenant, a store can neither read nor change another's rows. `tenant` null reaches all of
 // them: for the watcher and for pages opened by a row's own link.
@@ -131,7 +132,7 @@ export function rowStore(file: string | DatabaseSync, linkSecret: string, public
       if (typeof body !== "object" || body === null) throw new RowError(400, "body must be an object");
       const extra = Object.keys(body).find((k) => !FIELDS.includes(k));
       if (extra) throw new RowError(400, `unknown field ${extra}`);
-      const { wallet, market, side, units, limitPrice, notBefore, notAfter, mode, reduceOnly, maxUnits, pyth } = body;
+      const { wallet, market, side, units, limitPrice, notBefore, notAfter, mode, reduceOnly, maxUnits, pyth, network } = body;
       try {
         address(wallet);
       } catch {
@@ -143,6 +144,10 @@ export function rowStore(file: string | DatabaseSync, linkSecret: string, public
         if (typeof v !== "number") throw new RowError(400, `${name} must be a number`);
       if (maxUnits !== undefined && !(typeof maxUnits === "number" && maxUnits > 0)) throw new RowError(400, "maxUnits must be positive");
       if (!["sign", "presigned", "tap", ...(bonded ? ["bonded"] : [])].includes(mode)) throw new RowError(400, `mode must be sign, presigned${bonded ? ", bonded" : ""} or tap`);
+      if (network !== undefined && network !== "devnet" && network !== "mainnet") throw new RowError(400, "network is devnet or mainnet");
+      // a row's network never changes once it is accepted: its coin, its chain and its link all depend on it
+      if (old && (old.network ?? "devnet") !== (network ?? "devnet")) throw new RowError(409, "a row's network can't change; make a new row");
+      if (network === "mainnet" && mode !== "sign") throw new RowError(400, "on mainnet you sign each order in your wallet");
       if (typeof reduceOnly !== "boolean") throw new RowError(400, "reduceOnly must be true or false");
       if (pyth !== undefined && typeof pyth !== "boolean") throw new RowError(400, "pyth must be true or false");
       if (pyth && mode !== "presigned" && mode !== "tap") throw new RowError(400, "the price guard is for pre-signed and quick-trade orders");
@@ -150,6 +155,9 @@ export function rowStore(file: string | DatabaseSync, linkSecret: string, public
       const row: Stored = {
         id, wallet, market, side, reduceOnly, mode,
         pyth: pyth || undefined,
+        // devnet is the default and is stored as no value, so older rows keep their terms
+        network: network === "mainnet" ? "mainnet" : undefined,
+        coin: network === "mainnet" ? pump?.venue.markets.find((m) => m.symbol === market) : undefined,
         units: String(units),
         limit: String(limitPrice),
         // the on-chain window never reaches outside the asked one
@@ -167,6 +175,7 @@ export function rowStore(file: string | DatabaseSync, linkSecret: string, public
       };
       // a pump.fun coin: the USD limit becomes SOL per token once, so every rebuild signs the same bytes
       const coin = pump?.venue.markets.some((m) => m.symbol === market);
+      if (network === "mainnet" && !coin) throw new RowError(400, "mainnet orders are for pump.fun coins, named by their address");
       if (coin) {
         if (old?.limit === row.limit && old.limitSol) row.limitSol = old.limitSol;
         else if (pump!.solUsd && pump!.solUsd > 0) row.limitSol = (Number(row.limit) / pump!.solUsd).toFixed(18);
