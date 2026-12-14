@@ -30,7 +30,7 @@ import { RowError, rowStore } from "./rows.ts";
 import { dutyState, findFill, mainnetVenue, run, withCoin, type Bonded } from "./watch.ts";
 import { account, markets } from "./state.ts";
 import { price } from "./coingecko.ts";
-import type { PumpMarket, PumpVenue } from "./pump.ts";
+import { AMM, type PumpMarket, type PumpVenue } from "./pump.ts";
 import { expected, liveCoin, resolveCoin } from "./pump-read.ts";
 import { describePump, pumpDifferences, pumpLines } from "./pump-review.ts";
 import { scale } from "./pump.ts";
@@ -227,8 +227,8 @@ export function relay(
     if (onMain || listed) {
       if (onMain && !pumpMainnet) throw new RowError(409, "mainnet isn't open yet");
       // a mainnet coin is named by its mint and read fresh; a devnet coin is checked against its listing
-      const live = reader ? await (onMain ? resolveCoin(reader, row.market).catch(() => null) : liveCoin(reader, listed!.mint).catch(() => null)) : null;
-      if (onMain && !live) throw new RowError(409, "this coin isn't on its launch curve any more, so we can't place this order");
+      const live = reader ? await (onMain ? resolveCoin(reader, row.market).catch(() => null) : listed!.program === AMM ? null : liveCoin(reader, listed!.mint).catch(() => null)) : null;
+      if (onMain && !live) throw new RowError(409, "we can't find where this coin trades any more (no launch curve and no pool against SOL), so we can't place this order");
       // the creator vault depends on the coin's creator, so a changed creator would fail on chain: refresh and say so
       if (!onMain && live && "complete" in live && live.complete) throw new RowError(409, "this coin has finished its launch phase and now trades somewhere else, so we can't place this order");
       if (!onMain && live && "creator" in live && live.creator !== listed!.creator) {
@@ -659,7 +659,7 @@ export function relay(
         if (order.mode !== "sign") throw new RowError(400, "on mainnet you sign each order in your wallet");
         if (typeof order.market !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(order.market)) throw new RowError(400, "name the coin by its address");
         const [coin, usd] = await Promise.all([resolveCoin(mainnetRpc, order.market).catch(() => null), price(order.market).catch(() => null)]);
-        if (!coin) throw new RowError(400, "this coin isn't on its launch curve, so we can't place this order yet");
+        if (!coin) throw new RowError(400, "we can't find where this coin trades (no launch curve and no pool against SOL), so we can't place this order");
         if (!usd) throw new RowError(400, "we couldn't price this token, so we won't guess");
         if (typeof order.limitPrice !== "number" || Math.abs(order.limitPrice / usd - 1) > 0.1) throw new RowError(400, "CoinGecko's price is far from your limit, so we won't send this");
         coins = { venue: { ...pumpMainnet, markets: [coin] }, solUsd: null };

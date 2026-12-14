@@ -17,7 +17,7 @@ import type { Bond } from "./bonded.ts";
 import { readDuty } from "./duty.ts";
 import { ONCE_LAMPORTS, onceAddress } from "./once.ts";
 import { orderInstruction, type Venue } from "./order.ts";
-import { curveInstruction } from "./pump.ts";
+import { AMM, swapInstruction } from "./pump.ts";
 import { liveCoin } from "./pump-read.ts";
 import type { rowStore, Stored } from "./rows.ts";
 import { TAP_SECONDS } from "./quick.ts";
@@ -38,7 +38,7 @@ export async function readFill(rpc: Rpc<SolanaRpcApi>, signature: Signature, row
   const message = decompileTransactionMessage(getCompiledTransactionMessageDecoder().decode(messageBytes), { lastValidBlockHeight: 0n });
   if (message.feePayer.address !== row.wallet) return null;
   const coin = venue.pump?.markets.some((m) => m.symbol === row.market) ? venue.pump : null;
-  const want = coin ? await curveInstruction(row, coin) : await orderInstruction(row, venue);
+  const want = coin ? await swapInstruction(row, coin) : await orderInstruction(row, venue);
   const same = (a: ArrayLike<number> | undefined) => Buffer.from(a as Uint8Array).equals(Buffer.from(want.data as Uint8Array));
   const ordered = message.instructions.some(
     (i) => i.programAddress === want.programAddress && same(i.data) && i.accounts!.map((a) => a.address).join() === want.accounts!.map((a) => a.address).join(),
@@ -47,13 +47,23 @@ export async function readFill(rpc: Rpc<SolanaRpcApi>, signature: Signature, row
   if (!ordered || !memo) return null;
 
   if (coin) {
-    // SOL that moved through the curve account, and the fee accounts' gain, both from the chain's own balances
+    // SOL that moved, from the chain's own balances. On the curve it is the curve account; on PumpSwap it is the pool's
+    // wrapped-SOL vault, where the buyback share goes to a separate account: a buyer paid the vault plus that share,
+    // and a seller was paid the vault's outflow less that share.
     const keys = getCompiledTransactionMessageDecoder().decode(messageBytes).staticAccounts.map(String);
     const change = (a: string) => BigInt(tx.meta!.postBalances[keys.indexOf(a)] ?? 0n) - BigInt(tx.meta!.preBalances[keys.indexOf(a)] ?? 0n);
     const at = want.accounts!.map((a) => a.address as string);
-    const curve = change(at[3]);
-    const fees = [at[1], at[row.side === "buy" ? 9 : 8], at.at(-1)!].map(change).reduce((a, b) => a + b, 0n);
-    const moved = curve < 0n ? -curve : curve;
+    const swap = coin.markets.find((m) => m.symbol === row.market)!.program === AMM;
+    let moved: bigint;
+    let fees: bigint;
+    if (swap) {
+      fees = change(at[14]);
+      moved = row.side === "buy" ? change(at[8]) + fees : -change(at[8]) - fees;
+    } else {
+      fees = [at[1], at[row.side === "buy" ? 9 : 8], at.at(-1)!].map(change).reduce((a, b) => a + b, 0n);
+      moved = change(at[3]);
+      moved = moved < 0n ? -moved : moved;
+    }
     const units = Number(row.units);
     return { price: Number(moved) / 1e9 / units, units, fee: Number(fees) / 1e9, currency: "SOL" as const, signature: signature as string, url: `https://explorer.solana.com/tx/${signature}${row.network === "mainnet" ? "" : "?cluster=devnet"}`, time: Number(tx.blockTime) * 1000 };
   }

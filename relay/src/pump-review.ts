@@ -6,12 +6,16 @@ import { parseCreateAccountWithSeedInstruction, SYSTEM_PROGRAM_ADDRESS } from "@
 import { IntegerOperator, parseAssertSysvarClockInstruction } from "lighthouse-sdk";
 import { ONCE_LAMPORTS, onceAddress, onceSeed } from "./once.ts";
 import type { Row } from "./order.ts";
-import { CURVE, scale, solBound, type PumpVenue } from "./pump.ts";
+import { AMM, CURVE, scale, solBound, tokenAccount, type PumpVenue } from "./pump.ts";
 import { LIGHTHOUSE } from "./tx.ts";
 
 const ATA = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 const BUY = "66063d1201daebea";
 const SELL = "33e685a4017f83ad";
+const AMM_BUY = "b817ee6167c5d33d";
+const AMM_SELL = "5df6823ce7e940b2";
+const WSOL = "So11111111111111111111111111111111111111112";
+const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
 // Throws on anything that is not: nonce advance, two clock checks, the run-once account, a token
 // account for the buyer, one curve order, one memo.
@@ -53,31 +57,70 @@ export async function describePump(tx: Transaction, venue: PumpVenue) {
     deposit = Number(ONCE_LAMPORTS);
   }
 
-  const order = ixs.pop();
-  if (order?.programAddress !== CURVE) throw new Error("unexpected instructions");
-  // what is left, if anything, is the buyer's own token account, made only for the buyer
-  for (const ix of ixs) {
-    const a = ix.accounts?.map((x) => x.address as string) ?? [];
-    if (ix.programAddress !== ATA || ix.data?.length !== 1 || ix.data[0] !== 1 || a[0] !== wallet || a[2] !== wallet) throw new Error("unexpected instructions");
+  // a PumpSwap order ends with closing the wrapped-SOL account; a curve order ends with the order itself
+  const last = ixs.pop();
+  const close = last?.programAddress === TOKEN_PROGRAM ? last : undefined;
+  const order = close ? ixs.pop() : last;
+  let side: "buy" | "sell" | null = null;
+  let mint: string;
+  let units: bigint;
+  let bound: bigint;
+  if (order?.programAddress === AMM) {
+    // PumpSwap: [wrapped-SOL account][a buy puts its worst case in it, then makes the buyer's own token account] swap, close
+    const wsol = await tokenAccount(wallet, WSOL, TOKEN_PROGRAM);
+    const a = order.accounts!.map((x) => x.address as string);
+    const data = Buffer.from(order.data as Uint8Array);
+    const head = data.subarray(0, 8).toString("hex");
+    side = head === AMM_BUY ? "buy" : head === AMM_SELL ? "sell" : null;
+    if (!side || data.length !== 24 || a.length !== 17 || a[1] !== wallet || a[4] !== WSOL || a[6] !== wsol) throw new Error("not a plain PumpSwap buy or sell");
+    mint = a[3];
+    units = data.readBigUInt64LE(8);
+    bound = data.readBigUInt64LE(16);
+    const closeOk = close && close.data?.length === 1 && close.data[0] === 9 && close.accounts?.map((x) => x.address as string).join() === [wsol, wallet, wallet].join();
+    if (!closeOk) throw new Error("unexpected instructions");
+    const ata = (ix: Instruction | undefined, forMint: string) => {
+      const x = ix?.accounts?.map((y) => y.address as string) ?? [];
+      return ix?.programAddress === ATA && ix.data?.length === 1 && ix.data[0] === 1 && x[0] === wallet && x[2] === wallet && x[3] === forMint;
+    };
+    const expectedShape = side === "buy" ? 4 : 1;
+    if (ixs.length !== expectedShape || !ata(ixs[0], WSOL)) throw new Error("unexpected instructions");
+    if (side === "buy") {
+      const [, transfer, sync, base] = ixs;
+      const t = Buffer.from((transfer?.data as Uint8Array) ?? []);
+      const tAccounts = transfer?.accounts?.map((y) => y.address as string) ?? [];
+      // the worst case, and no more, goes into the wrapped-SOL account the order spends from
+      const wraps = transfer?.programAddress === SYSTEM_PROGRAM_ADDRESS && t.length === 12 && t.readUInt32LE(0) === 2 && t.readBigUInt64LE(4) === bound && tAccounts[0] === wallet && tAccounts[1] === wsol;
+      const synced = sync?.programAddress === TOKEN_PROGRAM && sync.data?.length === 1 && sync.data[0] === 17 && sync.accounts?.[0]?.address === wsol;
+      if (!wraps || !synced || !ata(base, mint)) throw new Error("unexpected instructions");
+    }
+  } else {
+    if (close || order?.programAddress !== CURVE) throw new Error("unexpected instructions");
+    // what is left, if anything, is the buyer's own token account, made only for the buyer
+    for (const ix of ixs) {
+      const a = ix.accounts?.map((x) => x.address as string) ?? [];
+      if (ix.programAddress !== ATA || ix.data?.length !== 1 || ix.data[0] !== 1 || a[0] !== wallet || a[2] !== wallet) throw new Error("unexpected instructions");
+    }
+    if (ixs.length > 1) throw new Error("unexpected instructions");
+    const data = Buffer.from(order.data as Uint8Array);
+    const head = data.subarray(0, 8).toString("hex");
+    side = head === BUY ? "buy" : head === SELL ? "sell" : null;
+    if (!side || data.length !== (side === "buy" ? 25 : 24) || (side === "buy" && data[24] !== 0)) throw new Error("not a plain pump.fun buy or sell");
+    const accounts = order.accounts!.map((a) => a.address as string);
+    if (accounts[6] !== wallet) throw new Error("order is not for this wallet");
+    mint = accounts[2];
+    units = data.readBigUInt64LE(8);
+    bound = data.readBigUInt64LE(16);
   }
-  if (ixs.length > 1) throw new Error("unexpected instructions");
-
-  const data = Buffer.from(order.data as Uint8Array);
-  const head = data.subarray(0, 8).toString("hex");
-  const side = head === BUY ? ("buy" as const) : head === SELL ? ("sell" as const) : null;
-  if (!side || data.length !== (side === "buy" ? 25 : 24) || (side === "buy" && data[24] !== 0)) throw new Error("not a plain pump.fun buy or sell");
-  const accounts = order.accounts!.map((a) => a.address as string);
-  const market = venue.markets.find((m) => accounts[2] === m.mint);
+  const market = venue.markets.find((m) => m.mint === mint);
   if (!market) throw new Error("unknown coin");
-  if (accounts[6] !== wallet) throw new Error("order is not for this wallet");
   return {
     wallet,
     market: market.symbol,
     mint: market.mint,
     side,
-    units: Number(data.readBigUInt64LE(8)) / 1e6,
+    units: Number(units) / 1e6,
     // the most SOL a buy may cost, or the least a sell may return
-    bound: data.readBigUInt64LE(16),
+    bound,
     notBefore,
     notAfter,
     deposit,

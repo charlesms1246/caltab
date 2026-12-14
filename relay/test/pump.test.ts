@@ -181,3 +181,62 @@ test("the live coin read: creator and graduation, from the curve account", async
   assert.equal(await liveCoin(fake(curve, SYSTEM_OWNER), mint), null); // not the curve program's
 });
 const SYSTEM_OWNER = address("11111111111111111111111111111111");
+
+test("PumpSwap sell: same accounts, order and flags as the captured devnet sell_v2, wrapped around a WSOL account", async () => {
+  const { ammOrder } = await import("../src/pump.ts");
+  const f = JSON.parse(readFileSync(new URL("fixtures/pumpswap-devnet.json", import.meta.url), "utf8")).sell_v2;
+  const a = f.accounts;
+  const amm: PumpVenue = {
+    feeRecipient: "", buyback: "", ammBuyback: "3BpXnfJaUTiwXnJNe7Ej1rcbzqTTQUvLShZaWazebsVR", // the owner whose wrapped-SOL account the capture names
+    markets: [{ symbol: "POOL", mint: a[3].key, program: "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA", pool: a[0].key, tokenProgram: a[9].key, creator: "", amm: { baseVault: a[7].key, quoteVault: a[8].key } }],
+  };
+  const r: Row = { id: "q1", wallet: a[1].key, market: "POOL", side: "sell", units: "1", limit: "0", limitSol: "0.000000001", notBefore: 1_800_000_000, notAfter: 1_800_000_600, reduceOnly: false };
+  const ixs = await ammOrder(r, amm);
+  // wsol account, sell, close
+  assert.deepEqual(ixs.map((i) => i.programAddress as string), ["ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA", "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"]);
+  const swap = ixs[1];
+  assert.equal(swap.accounts!.length, a.length);
+  swap.accounts!.forEach((acc: any, i: number) => {
+    assert.equal(acc.address, a[i].key, `account ${i}`);
+    assert.equal(acc.role === 1 || acc.role === 3, a[i].writable, `writable ${i}`);
+    assert.equal(acc.role === 2 || acc.role === 3, a[i].signer, `signer ${i}`);
+  });
+  assert.equal(Buffer.from(swap.data!).subarray(0, 8).toString("hex"), f.data.slice(0, 16));
+  assert.equal(swap.data!.length, f.data.length / 2);
+  // a buy wraps its worst case, then closes the account; the buyer's own token account is made first
+  const buy = await ammOrder({ ...r, side: "buy" }, amm);
+  assert.deepEqual(buy.map((i) => i.programAddress as string), ["ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", "11111111111111111111111111111111", "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA", "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"]);
+  assert.equal(Buffer.from(buy[4].data!).subarray(0, 8).toString("hex"), "b817ee6167c5d33d");
+});
+
+test("the review reads a PumpSwap order back, and refuses one with anything extra", async () => {
+  const { describePump, pumpDifferences, pumpLines } = await import("../src/pump-review.ts");
+  const { getTransferSolInstruction } = await import("@solana-program/system");
+  const { compileTransaction, createNoopSigner } = await import("@solana/kit");
+  const { guardedMessage } = await import("../src/tx.ts");
+  const { ammOrder } = await import("../src/pump.ts");
+  const f = JSON.parse(readFileSync(new URL("fixtures/pumpswap-devnet.json", import.meta.url), "utf8")).sell_v2.accounts;
+  const amm: PumpVenue = {
+    feeRecipient: "", buyback: "", ammBuyback: "3BpXnfJaUTiwXnJNe7Ej1rcbzqTTQUvLShZaWazebsVR",
+    markets: [{ symbol: "POOL", mint: f[3].key, program: "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA", pool: f[0].key, tokenProgram: f[9].key, creator: "", amm: { baseVault: f[7].key, quoteVault: f[8].key } }],
+  };
+  const r: Row = { id: "q1", wallet: f[1].key, market: "POOL", side: "buy", units: "1000", limit: "0", limitSol: "0.000000001", notBefore: 1_800_000_000, notAfter: 1_800_000_600, reduceOnly: false };
+  for (const side of ["buy", "sell"] as const) {
+    const row = { ...r, side };
+    const view = await describePump(await buildTransaction(row, amm, lifetime), amm);
+    assert.deepEqual(pumpDifferences(view, row), [], side);
+    assert.equal(view.market, "POOL");
+    assert.equal(view.bound, solBound(row));
+    assert.deepEqual(pumpDifferences(view, { ...row, units: "2000" }), ["amount", "worst case"], side);
+    assert.equal(Object.fromEntries(pumpLines(view, null))[side === "buy" ? "Worst case you pay" : "Worst case you receive"], "0.000001 SOL");
+  }
+  // a wrap larger than the bound, or an added transfer, is not this order
+  const base = await ammOrder(r, amm);
+  const owner = createNoopSigner(address(r.wallet));
+  const wsolAccount = base[0].accounts![1].address;
+  const build = (order: any[]) => compileTransaction(guardedMessage({ owner, lifetime, notBefore: 1n, notAfter: 2n, order, memo: "caltab:q1" }));
+  const bigger = [base[0], getTransferSolInstruction({ source: owner, destination: wsolAccount, amount: 2_000_000n }), ...base.slice(2)];
+  await assert.rejects(describePump(build([await (await import("../src/once.ts")).onceInstruction(r.wallet, r.id), ...bigger]), amm), /unexpected instructions/);
+  const drain = [...base.slice(0, 1), getTransferSolInstruction({ source: owner, destination: address(f[2].key), amount: 1n }), ...base.slice(1)];
+  await assert.rejects(describePump(build([await (await import("../src/once.ts")).onceInstruction(r.wallet, r.id), ...drain]), amm), /unexpected instructions/);
+});
