@@ -17,6 +17,9 @@ export const tone = (n: number | null | undefined) => (!n ? "" : n > 0 ? "text-g
 export const clock = (ms: number) => new Date(ms).toISOString().slice(5, 16).replace("T", " ");
 export const words = (r: Row) => `${r.side === "buy" ? "Buy" : "Sell"} ${r.units} ${r.market} at ${r.limitPrice}`;
 export const orderLink = (r: Row) => (r.link ? <a href={r.link} className={link}>{words(r)}</a> : words(r));
+/** A pump.fun fill is in SOL; anything else in dollars. */
+export const fillPrice = (r: Pick<Row, "fill">, what: "price" | "fee" = "price") =>
+  r.fill ? (r.fill.currency === "SOL" ? `${Number(r.fill[what].toPrecision(4))} SOL` : usd(r.fill[what], what === "fee" ? 3 : 2)) : "–";
 export const fillLink = (r: Row) =>
   r.fill && r.fill.signature !== "sample" ? <a href={r.fill.url ?? tx(r.fill.signature)} className={link}>{r.fill.signature.slice(0, 6)}…</a> : "–";
 

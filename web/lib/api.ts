@@ -17,11 +17,15 @@ export type Row = {
   link: string;
   /** where it came from: sheet, calendar, notion, excel, dashboard, ai, quick or watch */
   surface?: string | null;
-  fill?: { price: number; units: number; fee: number; signature: string; time: number; url?: string } | null;
+  fill?: { price: number; units: number; fee: number; signature: string; time: number; url?: string; currency?: "SOL" } | null;
 };
 export type Market = { status: string; mark: number | null; index: number | null; fundingRatePct: number | null; fundingIntervalSeconds: number; nextFundingTime: number };
 export type Position = { market: string; size: number | null; entry: number | null; mark: number | null; unrealizedPnl: number | null; liquidationPrice: number | null };
 export type State = { asOf: number; markets: Record<string, Market>; account: { positions: Position[] } | null };
+export type Network = "devnet" | "mainnet";
+/** One holding in the user's currency; `priced` false means no price we trust, so it is not totalled. */
+export type Holding = { symbol: string; mint: string; amount: number; source: string; weekPct: number | null } & ({ priced: true; price: number; value: number } | { priced: false });
+export type Holdings = { wallet: string; network: Network; fiat: string; rows: Holding[]; total: number; attribution: string };
 export type Event = { at: number; kind: string; ref: string; text: string };
 export type Kind = "sheet" | "calendar" | "notion";
 export type Connection = { id: string; kind: Kind; ref: string; code: string; status: "pending" | "active" | "error"; note: string; error: string; lastTickAt: number | null; checkedAt: number | null };
@@ -74,6 +78,8 @@ export interface CaltabApi {
   /** whom the session cookie signs in */
   me(): Promise<{ wallet: string; balanceLamports?: number | null }>;
   rows(): Promise<Row[]>;
+  /** what the wallet holds, valued in `fiat` (devnet: coins priced from their pool; mainnet: by CoinGecko) */
+  holdings(network: Network, fiat: string): Promise<Holdings>;
   /** counts, what is next, the latest fills, limits and connections, in one read */
   overview(): Promise<Overview>;
   /** prices and funding of every market, and the signed-in wallet's positions */
@@ -134,6 +140,7 @@ const live: CaltabApi = {
   logout: (everywhere = false) => done("/auth/logout", "POST", { everywhere }),
   me: () => call("/me"),
   rows: async () => (await call<{ rows: Row[] }>("/rows")).rows,
+  holdings: (network, fiat) => call(`/holdings?network=${network}&fiat=${encodeURIComponent(fiat)}`),
   history: async (markets) => (await call<{ series: Record<string, [number, number][]> }>(`/markets/history?markets=${encodeURIComponent(markets.join(","))}&span=2h`)).series,
   receipts: async () => (await call<{ receipts: Receipt[] }>("/receipts")).receipts,
   feed: () => call("/feed"),
@@ -197,6 +204,16 @@ function sample(): CaltabApi {
     verify: async () => {},
     logout: async () => {},
     me: async () => ({ wallet: "" }),
+    // sample numbers, labelled as such on the page
+    holdings: async (network, fiat) => {
+      const rate = fiat === "usd" ? 1 : 0.93;
+      const rows: Holding[] = [
+        { symbol: "SOL", mint: "So11111111111111111111111111111111111111112", amount: 2.5, source: "CoinGecko", weekPct: -3.1, priced: true, price: 130 * rate, value: 325 * rate },
+        { symbol: "PULSE", mint: "AX8THq4kE2utvd22KPJTau1ZKx92VzFw8SRUoyWYZXBg", amount: 1_200_000, source: network === "mainnet" ? "CoinGecko" : "devnet pool", weekPct: null, priced: true, price: 3.3e-7 * rate, value: 0.396 * rate },
+        { symbol: "ODD", mint: "NoPoodMint111111111111111111111111111111111", amount: 5000, source: "devnet pool", weekPct: null, priced: false },
+      ];
+      return { wallet: "", network, fiat, rows, total: (325 + 0.396) * rate, attribution: "Data by CoinGecko" };
+    },
     rows: async () => [
       { ...row("000000000001", "sell", 2, 59.5, 1, "pending"), surface: "notion" },
       { ...row("000000000002", "buy", 0.1, 60.82, -2, "filled"), surface: "sheet", fill: { price: 60.71, units: 0.1, fee: 0.002, signature: "sample", time: at(-1.9) } },

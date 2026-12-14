@@ -14,10 +14,7 @@ export const startTour = () => void window.dispatchEvent(new Event(START));
 const STOPS: { section: Section; target: string; text: string }[] = [
   { section: "connections", target: "nav-connections", text: "Start here: connect the tools you use." },
   { section: "connections", target: "connections", text: "Add a sheet, calendar or Notion page here and see how each is doing." },
-  { section: "limits", target: "nav-limits", text: "Cap what can be ordered." },
-  { section: "limits", target: "limits", text: "Per order and per day, for every source." },
-  { section: "quick", target: "nav-quick", text: "Quick trades are signed once and run with one tap." },
-  { section: "quick", target: "quick", text: "See each one, when it expires and how it stands." },
+  { section: "overview", target: "holdings", text: "What your coins are worth, in your own money." },
   { section: "orders", target: "nav-orders", text: "Everything you ordered, and what happened to it." },
   { section: "orders", target: "orders", text: "Status per order, with a log below." },
 ];

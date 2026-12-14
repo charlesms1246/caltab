@@ -1,21 +1,15 @@
 "use client";
 
 import { Connections } from "@/components/connections";
-import { LimitsView } from "@/components/dash/limits";
-import { Markets, Orders, Overview, Quick, Watches } from "@/components/dash/views";
-import { MandatesView } from "@/components/dash/mandates";
+import { Holdings } from "@/components/dash/holdings";
+import { Orders } from "@/components/dash/views";
 import { SettingsView } from "@/components/settings";
 import type { Section } from "@/lib/sections";
 
 const VIEWS: Record<Section, () => React.ReactNode> = {
-  overview: Overview,
-  markets: Markets,
+  overview: Holdings,
   connections: Connections,
   orders: Orders,
-  quick: Quick,
-  limits: LimitsView,
-  watches: Watches,
-  mandates: MandatesView,
   settings: SettingsView,
 };
 

@@ -1,11 +1,10 @@
 "use client";
 
 // Every tool Caltab joins to, as cards. A card opens the way to connect it.
-import { Bot, Check, ShieldCheck } from "lucide-react";
+import { Bot, Check } from "lucide-react";
 import { useRef, useState } from "react";
 import { Copy, middle } from "@/components/copy";
-import { clock, Confirm, Problem, to } from "@/components/dash/parts";
-import { DEVNET } from "@/lib/more";
+import { clock, Confirm, Problem } from "@/components/dash/parts";
 import { link } from "@/components/site";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -304,17 +303,6 @@ export function Connections() {
             </Card>
           </li>
         ))}
-        <li>
-          <Card className="h-full">
-            <CardContent className={card}>
-              <ShieldCheck aria-hidden className="size-8" />
-              <span className="font-medium">{DEVNET[0]}</span>
-              <span className="text-sm">{DEVNET[1]}</span>
-              <Badge variant="outline">On devnet</Badge>
-              {to("mandates", "Open")}
-            </CardContent>
-          </Card>
-        </li>
       </ul>
       <Dialog open={open !== null} onOpenChange={(now) => !now && setOpen(null)}>
         {/* focus starts on the dialog itself, so that no button's tooltip is open at the start and Esc closes it at once */}
