@@ -62,3 +62,19 @@ test("a pump row is the guarded message and the byte-exact check holds", async (
   assert.equal(await matchesRow(wire, { ...row, units: "2" }, venue, lifetime), false);
   assert.equal((await pumpOrder({ ...row, side: "sell" }, venue)).length, 1);
 });
+
+test("accepting a pump row freezes the SOL limit once; no SOL price means refusal", async () => {
+  const { rowStore } = await import("../src/rows.ts");
+  const phoenix = JSON.parse(readFileSync(new URL("fixtures/venue.json", import.meta.url), "utf8"));
+  const store = rowStore(":memory:", "k".repeat(32), "https://relay.example", 2);
+  const start = Date.now() + 60_000;
+  const body = { wallet: user, market: "DEMO", side: "buy", units: 1, limitPrice: 0.01, notBefore: start, notAfter: start + 600_000, mode: "sign", reduceOnly: false };
+  const put = (b: object, solUsd: number | null) => store.put("0123456789ab", b, phoenix, () => 0, undefined, false, {}, { venue, solUsd });
+  assert.throws(() => put(body, null), /couldn't price SOL/);
+  put(body, 100);
+  assert.equal(store.get("0123456789ab")!.limitSol, (0.01 / 100).toFixed(18));
+  put(body, 200); // same terms: the frozen value stays
+  assert.equal(store.get("0123456789ab")!.limitSol, (0.01 / 100).toFixed(18));
+  put({ ...body, limitPrice: 0.02 }, 200); // changed limit: frozen again
+  assert.equal(store.get("0123456789ab")!.limitSol, (0.02 / 200).toFixed(18));
+});

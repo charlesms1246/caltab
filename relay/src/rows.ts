@@ -5,6 +5,7 @@ import { logEvent, openDb } from "./db.ts";
 import { FEEDS } from "./pyth.ts";
 import { address, type Base64EncodedWireTransaction, type Signature } from "@solana/kit";
 import { invalid, type Row, type Venue } from "./order.ts";
+import { pumpInvalid, type PumpVenue } from "./pump.ts";
 import { MAX_TAP_SECONDS } from "./quick.ts";
 import { badPolicy, breach, sentence, usage, utcDay, type Counted, type Policy } from "./policy.ts";
 
@@ -13,7 +14,7 @@ export type Signed = { wire: Base64EncodedWireTransaction; nonceAccount: string;
 export type Stored = Row & { mode: "sign" | "presigned" | "tap" | "bonded"; status: string; duty?: Duty; tappedAt?: number; fill: Fill | null; signed?: Signed; offeredUntil?: number; movedAt?: number; v?: number; ran?: boolean; account?: string; source?: "agent"; own?: boolean; surface?: string; connection?: string; tenant?: string; savedAt?: number; hedge?: { key: string; swing: number }; mandate?: string };
 
 // own: the agent made this row and it still has the agent's terms
-const TERMS = ["wallet", "market", "side", "units", "limit", "notBefore", "notAfter", "mode", "reduceOnly", "pyth"] as const;
+const TERMS = ["wallet", "market", "side", "units", "limit", "notBefore", "notAfter", "mode", "reduceOnly", "pyth", "limitSol"] as const;
 
 // how long an offered transaction can still land: a little over a blockhash's life
 const OFFER_MS = 150_000;
@@ -119,7 +120,7 @@ export function rowStore(file: string | DatabaseSync, linkSecret: string, public
         return { ...view(r), ...terms(r) };
       }),
 
-    put(id: string, body: any, venue: Venue, mark: (market: string) => number, source?: "agent", own = false, from: From = {}) {
+    put(id: string, body: any, venue: Venue, mark: (market: string) => number, source?: "agent", own = false, from: From = {}, pump?: { venue: PumpVenue; solUsd: number | null }) {
       const old = load(id);
       if (old && !["pending", "missed"].includes(old.status)) throw new RowError(409, `row is ${old.status}`);
       if (old?.ran) throw new RowError(409, "this order has already run on chain; make a new row");
@@ -163,13 +164,20 @@ export function rowStore(file: string | DatabaseSync, linkSecret: string, public
         connection: old?.connection ?? from.connection,
         hedge: old?.hedge,
       };
+      // a pump.fun coin: the USD limit becomes SOL per token once, so every rebuild signs the same bytes
+      const coin = pump?.venue.markets.some((m) => m.symbol === market);
+      if (coin) {
+        if (old?.limit === row.limit && old.limitSol) row.limitSol = old.limitSol;
+        else if (pump!.solUsd && pump!.solUsd > 0) row.limitSol = (Number(row.limit) / pump!.solUsd).toFixed(18);
+        else throw new RowError(400, "we couldn't price SOL, so we won't guess");
+      }
       if (old && !TERMS.every((k) => old[k] === row[k])) row.own = false; // the owner changed it
       // an offered transaction carries the old terms, so they stay until it can no longer land
       if (old && (old.offeredUntil ?? 0) > Date.now()) {
         if (!TERMS.every((k) => old[k] === row[k])) throw new RowError(409, "this order was just offered to a wallet; change it in a few minutes");
         return view(old);
       }
-      const why = invalid(row, venue, { mark: mark(market), now: Math.floor(Date.now() / 1000), cap: maxUnits, bandPct })
+      const why = (coin ? pumpInvalid(row, pump!.venue, Math.floor(Date.now() / 1000)) : invalid(row, venue, { mark: mark(market), now: Math.floor(Date.now() / 1000), cap: maxUnits, bandPct }))
         ?? (mode === "bonded" && row.notBefore * 1000 <= Date.now() ? "a bonded order's window must still be ahead" : null)
         ?? (mode === "tap" && row.notAfter - row.notBefore > MAX_TAP_SECONDS ? "a quick-trade order lasts at most 24 hours" : null);
       if (why) throw new RowError(400, why);
