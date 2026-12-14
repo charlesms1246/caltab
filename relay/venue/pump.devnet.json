@@ -12,32 +12,24 @@
    "creator": "3ZsaeXgyAfR2PqW5giksAd8QyHsoRude9Mqx8sjaKNhw"
   },
   {
-   "symbol": "CLIP",
-   "mint": "3gKF84x9M8Vhq4a8hwV4DVgHz47D6ECqtzLWvpnQWyU3",
-   "program": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
-   "pool": "5Ujzbr5tcZqMURZsVggLUD77sZhzp7gaKZz142wSUGU8",
-   "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
-   "creator": "6HY646uAjre9ZK4jXazAHUyZ6qrBzSGS735znwZQ1ewA"
-  },
-  {
-   "symbol": "HIFTT",
-   "mint": "AoTysz1Z2r4PkeSqasxa6RxrjN26pcU2qkQAtCJoPfux",
-   "program": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
-   "pool": "5Nt4jzvLCBGgGLqK8N8553EvkkKz7Mq8AaCA1RxPk3mv",
-   "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
-   "creator": "6HY646uAjre9ZK4jXazAHUyZ6qrBzSGS735znwZQ1ewA"
-  },
-  {
-   "symbol": "POOL",
-   "mint": "3NSHGbMXbPjSadZiynwxiJFatSyp7JG1hn7V7Wv6zRM8",
+   "symbol": "OQA",
+   "mint": "8xdGpuPDWA8ZF2d5yFp597DcztwzK1AJZ3htxfuv7NSm",
    "program": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
-   "pool": "FMR53io7LeUixewvRAFxa2PekNdHFzBFPGyAKGwH4vwM",
+   "pool": "6VdUxfxNxvPwTL8kiQnCCxMuoT56WkCLYg6U23JJvC3x",
    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
    "creator": "",
    "amm": {
-    "baseVault": "24yZNfsK7eGzEF6RkiWW4tUERu88V3cazbQnkmPeKk5s",
-    "quoteVault": "2HLV7dW5Ans6AQB4y4ecXBELc5czDmFHoTZsvatS29bS"
+    "baseVault": "47FyYxviqF3Qhvgp3Grfc6ox7xKY2qpnbSPkj2NWAtPE",
+    "quoteVault": "DVN1sXxuyn6XSr9HJwppagn64YXRxzcat5yf5VdDEtAP"
    }
+  },
+  {
+   "symbol": "FROGCAT",
+   "mint": "Z4XinMGcagGN18i9a62Kgm3HR1skKwjDviDpv3k178e",
+   "program": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+   "pool": "G5mNiTAbXJLdtJgRMgZn97mVkrybXpbqJS75oGcGvU8K",
+   "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+   "creator": "DqwnVn64F47vh24iCmLdksWkeTiEV3F7ssUqE1n2qf1B"
   }
  ]
 }

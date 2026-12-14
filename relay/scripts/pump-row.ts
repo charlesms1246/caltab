@@ -26,7 +26,7 @@ const signed = (await partiallySignTransaction([owner.keyPair], tx)) as Transact
 const wire = getBase64EncodedWireTransaction(signed);
 if (!(await matchesRow(wire, row, venue, value))) throw new Error("the signed bytes are not this row's");
 const before = await rpc.getBalance(owner.address).send();
-console.log(side, units, symbol, "bound (lamports)", solBound(row).toString());
+console.log("row", row.id, side, units, symbol, "bound (lamports)", solBound(row).toString());
 const sim = await rpc.simulateTransaction(wire, { encoding: "base64", sigVerify: true, commitment: "confirmed" }).send();
 console.log("simulation", sim.value.err ? JSON.stringify(sim.value.err, (_, v) => (typeof v === "bigint" ? v.toString() : v)) : "ok", "units", sim.value.unitsConsumed?.toString());
 if (sim.value.err) console.log((sim.value.logs ?? []).slice(-8).join("\n"));
