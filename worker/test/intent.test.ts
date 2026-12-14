@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseIntent, resolveIntent, type Parsed } from "../src/intent.ts";
+import { feePct, parseIntent, resolveIntent, type Parsed } from "../src/intent.ts";
+import { limitPast } from "../src/recurring.ts";
 
 const now = Date.parse("2026-12-08T10:00:00Z");
 const markets = ["SOL", "BTC", "ETH", "GOLD", "EURUSD", "kPEPE"];
@@ -84,4 +85,18 @@ test("exact numbers, with slipped digits and wrong directions stopped", () => {
 test("the Intents tab still needs a price or \"at market\"", () => {
   assert.match((parse("swap 10 USDC to SOL") as { fix: string }).fix, /say a price/);
   assert.deepEqual(parse("swap 10 USDC to SOL at market"), { side: "buy", size: { usd: 10 }, market: "SOL", price: { within: 1 }, from: at("2026-12-08T10:05Z"), to: at("2026-12-08T11:05Z"), swap: true });
+});
+
+test("a pump.fun coin at 4e-7: the fee is added to the room asked for, and nothing is lost to rounding", () => {
+  const coin = { mark: 4.123456e-7, lotSize: 1, tickSizeUsd: 1e-10, venue: "pump", takerFee: 0.01 };
+  const now = Date.parse("2026-12-14T10:00:00Z");
+  const p = parseIntent("buy 100000 pulse at market", { now, markets: ["PULSE"] });
+  assert.ok(!("fix" in p) && !("ignore" in p));
+  const o = resolveIntent(p, coin);
+  assert.ok(!("fix" in o));
+  assert.equal(o.limit, 4.205e-7);
+  assert.equal(limitPast("sell", coin.mark, 1, coin.tickSizeUsd, feePct(coin)), 4.041e-7);
+  assert.match(o.readback, /^Buy 100000 PULSE \(about \$0\.04\), at most 0\.0000004205 each, fee included,/);
+  const far = resolveIntent(parseIntent("buy 100000 pulse at 0.0000005", { now, markets: ["PULSE"] }) as Parsed, coin);
+  assert.match((far as { fix: string }).fix, /more than 3% from the price 0\.0000004123/);
 });
