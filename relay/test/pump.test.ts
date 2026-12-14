@@ -78,3 +78,41 @@ test("accepting a pump row freezes the SOL limit once; no SOL price means refusa
   put({ ...body, limitPrice: 0.02 }, 200); // changed limit: frozen again
   assert.equal(store.get("0123456789ab")!.limitSol, (0.02 / 200).toFixed(18));
 });
+
+test("the review reads the transaction back and says it in plain words", async () => {
+  const { describePump, pumpDifferences, pumpLines } = await import("../src/pump-review.ts");
+  const { page } = await import("../src/review.ts");
+  const durable = { nonceAccount: address("SysvarC1ock11111111111111111111111111111111"), nonce: lifetime.blockhash };
+  for (const [side, life] of [["buy", lifetime], ["sell", lifetime], ["buy", durable]] as const) {
+    const r = { ...row, side };
+    const view = await describePump(await buildTransaction(r, venue, life), venue);
+    assert.deepEqual(pumpDifferences(view, r), []);
+    assert.equal(view.deposit, "nonce" in life ? 0 : 1_000_000);
+    // a changed amount, bound or side in the row shows up
+    assert.deepEqual(pumpDifferences(view, { ...r, units: "2" }), ["amount", "worst case"]);
+    assert.deepEqual(pumpDifferences(view, { ...r, limitSol: "0.0000001" }), ["worst case"]);
+    assert.deepEqual(pumpDifferences(view, { ...r, side: side === "buy" ? "sell" : "buy" }), ["side"]);
+  }
+  const buy = await describePump(await buildTransaction(row, venue, lifetime), venue);
+  const lines = Object.fromEntries(pumpLines(buy, { sol: 62_000n, fee: 700n, feeBps: 125 }));
+  assert.equal(lines["You give"], "about 0.000062 SOL, never more than 0.00000005 SOL");
+  assert.equal(lines["You get"], "1 DEMO");
+  assert.equal(lines["Worst case you pay"], "0.00000005 SOL");
+  assert.match(lines["pump.fun fee"], /0\.0000007 SOL \(1\.25%\)/);
+  assert.equal(lines["This order expires"], "2027-01-15 08:10:00 UTC");
+  const sell = Object.fromEntries(pumpLines(await describePump(await buildTransaction({ ...row, side: "sell" }, venue, lifetime), venue), null));
+  assert.equal(sell["You give"], "1 DEMO");
+  assert.match(sell["You get"], /couldn't read it just now.*never less than 0\.00000005 SOL/);
+  const html = await page(row, buy as never, [], null, "", null, pumpLines(buy, null));
+  assert.match(html, /Worst case you pay/);
+  assert.doesNotMatch(html, /Reduce only|Limit \(USD\)/);
+});
+
+test("a transaction with an extra instruction is refused", async () => {
+  const { describePump } = await import("../src/pump-review.ts");
+  const { getTransferSolInstruction } = await import("@solana-program/system");
+  const { appendTransactionMessageInstruction, compileTransaction, createNoopSigner } = await import("@solana/kit");
+  const { guardedMessage } = await import("../src/tx.ts");
+  const message = guardedMessage({ owner: createNoopSigner(address(user)), lifetime, notBefore: 1n, notAfter: 2n, order: [getTransferSolInstruction({ source: createNoopSigner(address(user)), destination: address(venue.feeRecipient), amount: 1n }), ...(await pumpOrder(row, venue))], memo: "caltab:p1" });
+  await assert.rejects(describePump(compileTransaction(message), venue), /./);
+});

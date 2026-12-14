@@ -18,7 +18,8 @@ const TERMS = ["wallet", "market", "side", "units", "limit", "notBefore", "notAf
 
 // how long an offered transaction can still land: a little over a blockhash's life
 const OFFER_MS = 150_000;
-export type Fill = { price: number; units: number; fee: number; signature: string; time: number; url?: string };
+// price and fee are in USD unless currency says SOL (pump.fun coins are priced in SOL)
+export type Fill = { price: number; units: number; fee: number; signature: string; time: number; url?: string; currency?: "SOL" };
 
 // where an order came from, for the dashboard to group by
 const surfaceOf = (r: Stored) => (r.mode === "tap" ? "quick" : (r.surface ?? (r.source === "agent" ? "ai" : null)));

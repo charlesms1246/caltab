@@ -31,6 +31,9 @@ import { dutyState, findFill, run, type Bonded } from "./watch.ts";
 import { account, markets } from "./state.ts";
 import { price } from "./coingecko.ts";
 import type { PumpVenue } from "./pump.ts";
+import { expected } from "./pump-read.ts";
+import { describePump, pumpDifferences, pumpLines } from "./pump-review.ts";
+import { scale } from "./pump.ts";
 import { holdings } from "./holdings.ts";
 import { poolPrice } from "./pump-read.ts";
 
@@ -207,12 +210,20 @@ export function relay(
   // Builds the row's transaction and reads it back.
   async function prepare(id: string, k: string) {
     const row = rows.open(id, k);
-    const v = await venue();
+    const coin = pump?.markets.some((m) => m.symbol === row.market) ? pump : null;
     const lifetime = blockhash ? await blockhash() : { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };
-    const tx = await buildTransaction(row, v, lifetime);
-    const view = await describe(tx, v);
-    const market = v.markets.find((m) => m.symbol === row.market)!;
-    const problems = differences(view, row, (market.tickSize * 10 ** market.baseLotsDecimals) / 1e6);
+    let tx, view: any, problems: string[];
+    if (coin) {
+      tx = await buildTransaction(row, coin, lifetime);
+      view = await describePump(tx, coin);
+      problems = pumpDifferences(view, row);
+    } else {
+      const v = await venue();
+      tx = await buildTransaction(row, v, lifetime);
+      view = await describe(tx, v);
+      const market = v.markets.find((m) => m.symbol === row.market)!;
+      problems = differences(view, row, (market.tickSize * 10 ** market.baseLotsDecimals) / 1e6);
+    }
     const now = Date.now() / 1000;
     const clock = chainTime ?? (rpc && (async () => Number((await fetchSysvarClock(rpc, { commitment: "confirmed" })).unixTimestamp)));
     // only needed near the start: offered early, the wallet's simulation would fail
@@ -224,7 +235,7 @@ export function relay(
       : early ? "The window has not opened yet. Try again in a few seconds, or at the time above."
       : now > row.notAfter ? "The window is over."
       : "";
-    return { row, tx, view, problems, closed };
+    return { row, tx, view, problems, closed, coin };
   }
 
   // Solana Pay transaction request: GET names the app, POST returns the unsigned transaction.
@@ -359,7 +370,7 @@ export function relay(
     if (!lamports || Date.now() / 1000 < row.notAfter + 60 || Date.now() < (row.offeredUntil ?? 0)) return { ...base, step: "done" as const };
     // The account is there because a transaction for this row ran. Once the deposit is back nothing on
     // chain would stop a second one, so the row is closed to re-arming first.
-    if (row.status !== "filled") rows.ran(row.id, (await findFill(row, rpc!, testVenue!)).fill, nonceAccount, row.tenant);
+    if (row.status !== "filled") rows.ran(row.id, (await findFill(row, rpc!, { ...testVenue!, pump: pump ?? undefined })).fill, nonceAccount, row.tenant);
     const { value } = await rpc!.getLatestBlockhash({ commitment: "confirmed" }).send();
     return { ...base, step: "refund" as const, lamports: String(lamports), blockhash: value.blockhash as string, lastValidBlockHeight: String(value.lastValidBlockHeight) };
   }
@@ -786,12 +797,14 @@ export function relay(
           if (req.method === "OPTIONS") return reply(204, "text/plain", "");
           return send(200, await pay(id, k, req.method ?? "GET", req));
         }
-        const { row, view, problems, closed } = await prepare(id, k);
+        const { row, view, problems, closed, coin } = await prepare(id, k);
         const link = closed ? null : `solana:${encodeURIComponent(`${publicUrl}/pay/${id}?k=${k}`)}`;
         const signUrl = testVenue && rpc && (row.mode !== "sign" || Date.now() / 1000 >= row.notAfter + 60) ? `${publicUrl}/sign/${id}?k=${k}` : null;
         res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         res.setHeader("x-frame-options", "DENY");
-        return reply(200, "text/html; charset=utf-8", await page(row, view, problems, link, closed, signUrl));
+        // a pump.fun coin gets plain words: what you give, what you get (about), the worst case, the fee, the expiry
+        const est = coin && rpc ? await expected(rpc, view.mint, row.side, scale(row.units, 6)!).catch(() => null) : null;
+        return reply(200, "text/html; charset=utf-8", await page(row, view, problems, link, closed, signUrl, coin ? pumpLines(view, est) : null));
       }
       const given = sha(req.headers.authorization ?? "");
       const is = (want: Buffer | null) => want !== null && timingSafeEqual(given, want);
@@ -913,6 +926,7 @@ if (import.meta.main) {
   const { http, ws } = endpoints(process.env);
   const rpc = patientRpc(http);
   const venue: Venue | null = process.env.VENUE_FILE ? JSON.parse(readFileSync(process.env.VENUE_FILE, "utf8")) : null;
+  const pumpFile: PumpVenue | null = process.env.PUMP_FILE ? JSON.parse(readFileSync(process.env.PUMP_FILE, "utf8")) : null;
   const linkSecret = process.env.LINK_SECRET ?? "";
   if (linkSecret.length < 32 || linkSecret === process.env.RELAY_TOKEN) throw new Error("LINK_SECRET must be at least 32 characters and differ from RELAY_TOKEN");
   const agent: Agent | null = process.env.RELAY_AGENT_TOKEN
@@ -941,7 +955,7 @@ if (import.meta.main) {
     bonded,
     linkSecret,
     testVenue: venue,
-    pump: process.env.PUMP_FILE ? JSON.parse(readFileSync(process.env.PUMP_FILE, "utf8")) : null,
+    pump: pumpFile,
     builder: process.env.PHOENIX_BUILDER_CODE || "",
     addinOrigin: process.env.ADDIN_ORIGIN || "",
     icsFeedVersion: process.env.ICS_FEED_VERSION || "1",
@@ -984,5 +998,5 @@ if (import.meta.main) {
   })();
   // This process, not the sheet, decides when orders go out.
   // WATCH_RPC_URL gives the watcher an RPC of its own, apart from the one the public pages use.
-  if (venue) run(server.rows, process.env.WATCH_RPC_URL ? patientRpc(process.env.WATCH_RPC_URL) : rpc, venue, ws, bonded);
+  if (venue) run(server.rows, process.env.WATCH_RPC_URL ? patientRpc(process.env.WATCH_RPC_URL) : rpc, venue && { ...venue, pump: pumpFile ?? undefined }, ws, bonded);
 }

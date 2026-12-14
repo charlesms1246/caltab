@@ -55,3 +55,12 @@ export async function quote(rpc: Rpc, mint: string, side: "buy" | "sell", amount
   }
   return { out, priceSolPerToken: (Number(r.sol) / 1e9) / (Number(r.token) / 1e6), pool: r.pool, program: r.program };
 }
+
+// What an exact token amount costs (buy, fee included) or pays out (sell, fee taken), about, from the pool now.
+export async function expected(rpc: Rpc, mint: string, side: "buy" | "sell", tokens: bigint) {
+  const r = await reserves(rpc, mint);
+  if (!r || (side === "buy" && tokens >= r.token)) return null;
+  const gross = side === "buy" ? (r.sol * tokens) / (r.token - tokens) + 1n : (r.sol * tokens) / (r.token + tokens);
+  const fee = (gross * r.feeBps) / 10_000n;
+  return { sol: side === "buy" ? gross + fee : gross - fee, fee, feeBps: Number(r.feeBps) };
+}

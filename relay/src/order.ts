@@ -49,6 +49,8 @@ export type Venue = {
     globalTraderIndex: string[];
     activeTraderBuffer: string[];
   };
+  // pump.fun coins this relay also lists; fill reading looks here for those rows
+  pump?: PumpVenue;
   // Flight builder authority: orders are routed through Flight, which charges the builder fee.
   builder?: string;
   markets: {

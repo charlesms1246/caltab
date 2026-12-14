@@ -27,7 +27,7 @@ const signLinks = (signUrl: string) => {
 <a class="go" href="${esc(signUrl)}">Use a wallet in this browser</a>`;
 };
 
-export async function page(row: Row & { mode?: string }, view: View | null, problems: string[], walletUrl: string | null, note: string, signUrl: string | null = null) {
+export async function page(row: Row & { mode?: string }, view: View | null, problems: string[], walletUrl: string | null, note: string, signUrl: string | null = null, plain: [string, string][] | null = null) {
   const lines: [string, unknown, unknown][] = [
     ["Market", row.market, view?.market],
     ["Side", row.side, view?.side],
@@ -49,8 +49,9 @@ ${STYLE}
 </style>
 <h1>Order ${esc(row.id)}</h1><p>Testnet</p>
 ${problems.length ? `<p class="bad" role="alert">Do not sign. This transaction differs from the row: ${esc(problems.join(", "))}.</p>` : ""}
-<table><thead><tr><th scope="col"></th><th scope="col">Your row</th><th scope="col">Transaction</th></tr></thead><tbody>
-${lines.map(([k, a, b]) => `<tr><th scope="row">${k}</th><td>${esc(a)}</td><td>${esc(b ?? "–")}</td></tr>`).join("\n")}
+<table>${plain ? `<tbody>
+${plain.map(([k, a]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(a)}</td></tr>`).join("\n")}` : `<thead><tr><th scope="col"></th><th scope="col">Your row</th><th scope="col">Transaction</th></tr></thead><tbody>
+${lines.map(([k, a, b]) => `<tr><th scope="row">${k}</th><td>${esc(a)}</td><td>${esc(b ?? "–")}</td></tr>`).join("\n")}`}
 </tbody></table>
 ${wallet ? `<a class="go" href="${esc(wallet)}">Open in wallet</a><p>On a computer, scan with your phone wallet:</p>${await QRCode.toString(wallet, { type: "svg", margin: 1 })}` : ""}
 <p>${esc(note)}</p>
