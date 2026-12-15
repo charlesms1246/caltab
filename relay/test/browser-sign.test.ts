@@ -118,3 +118,25 @@ test("a signed order is accepted and sent after a simulation; a different messag
     w.server.close();
   }
 });
+
+test("an open coin order the pool has moved past is not offered for signing, on the review page, the signing page or /pay", async () => {
+  const w = start();
+  try {
+    const sorry = /The price has moved past your worst case since this order was made\. Make a new order\./;
+    // a limit far below what the pool charges now, as if the price had risen since the order was made
+    const k = await w.put("0123456789b1", { limitPrice: 1e-7 });
+    const html = await (await fetch(`${w.base}/r/0123456789b1?k=${k}`)).text();
+    assert.match(html, sorry);
+    assert.doesNotMatch(html, /Sign in your wallet|Open in wallet|solana:/);
+    const step = await w.call(`/sign/0123456789b1/step?k=${k}`);
+    assert.match(step.body.moved, sorry);
+    const pay = await w.call(`/pay/0123456789b1?k=${k}`, { method: "POST", body: JSON.stringify({ account: wallet }) });
+    assert.deepEqual([pay.status, /moved past/.test(pay.body.error)], [409, true]);
+    // an order with room is offered as before
+    const fine = await w.put("0123456789b2");
+    assert.doesNotMatch(await (await fetch(`${w.base}/r/0123456789b2?k=${fine}`)).text(), sorry);
+    assert.equal((await w.call(`/sign/0123456789b2/step?k=${fine}`)).body.moved, undefined);
+  } finally {
+    w.server.close();
+  }
+});

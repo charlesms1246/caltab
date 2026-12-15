@@ -1,7 +1,7 @@
 // The worst price an order from the page allows.
 import type { Market } from "./api.ts";
 
-const ROOM_PCT = 1; // price room beyond the fee, as "at market" in the sheet
+const ROOM_PCT = 5; // price room beyond the fee: a coin order may wait for a signature while the price moves
 
 /** The worst price per coin, fee included, rounded toward the market on its tick. */
 export function worst(side: "buy" | "sell", m: Pick<Market, "mark" | "takerFee" | "tickSizeUsd">) {

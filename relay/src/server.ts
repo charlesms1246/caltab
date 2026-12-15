@@ -35,7 +35,7 @@ import { price } from "./coingecko.ts";
 import { AMM, type PumpMarket, type PumpVenue } from "./pump.ts";
 import { expected, liveCoin, resolveCoin } from "./pump-read.ts";
 import { describePump, pumpDifferences, pumpLines } from "./pump-review.ts";
-import { scale } from "./pump.ts";
+import { scale, solBound } from "./pump.ts";
 import { mintMarkets, pumpMarkets } from "./pump-market.ts";
 import { holdings } from "./holdings.ts";
 import { tokenCheck } from "./check.ts";
@@ -218,6 +218,17 @@ export function relay(
   };
 
   // Builds the row's transaction and reads it back.
+  // A coin order waiting for its signature: the pool has moved past the worst case in it, so a wallet's own check would fail.
+  const MOVED = "The price has moved past your worst case since this order was made. Make a new order.";
+  async function movedPast(row: ReturnType<typeof rows.open>): Promise<boolean> {
+    const reader = row.network === "mainnet" ? mainnetRpc : rpc;
+    const mint = row.coin?.mint ?? pump?.markets.find((m) => m.symbol === row.market)?.mint;
+    if (!reader || !mint || !row.limitSol) return false;
+    const est = await expected(reader, mint, row.side, scale(row.units, 6)!).catch(() => null);
+    if (!est) return false;
+    return row.side === "buy" ? est.sol > solBound(row) : est.sol < solBound(row);
+  }
+
   async function prepare(id: string, k: string, given?: { blockhash: string; lastValidBlockHeight: bigint }) {
     const row = rows.open(id, k);
     // a mainnet row is built and read on mainnet; everything else on devnet
@@ -261,7 +272,8 @@ export function relay(
       : early ? "The window has not opened yet. Try again in a few seconds, or at the time above."
       : now > row.notAfter ? "The window is over."
       : "";
-    return { row, tx, view, problems, closed, coin, lifetime };
+    const open = closed === "" && coin !== null && row.mode === "sign" && row.status === "pending";
+    return { row, tx, view, problems, closed: open && (await movedPast(row)) ? MOVED : closed, coin, lifetime };
   }
 
   // Solana Pay transaction request: GET names the app, POST returns the unsigned transaction.
@@ -342,7 +354,8 @@ export function relay(
     if (row.mode === "sign" && row.status === "pending" && Date.now() / 1000 < row.notAfter)
 {
       const payLink = `solana:${encodeURIComponent(`${publicUrl}/pay/${id}?k=${k}`)}`;
-      return { row: { ...row, signed: undefined, fill: undefined }, venue: testVenue ?? mainnetVenue(null), nonceAccount: await onceAddress(row.wallet, row.id), step: "order" as const, payLink, qr: await QRCode.toString(payLink, { type: "svg", margin: 1 }) };
+      const moved = (row.coin || pump?.markets.some((m) => m.symbol === row.market)) && (await movedPast(row)) ? { moved: MOVED } : {};
+      return { row: { ...row, signed: undefined, fill: undefined }, venue: testVenue ?? mainnetVenue(null), nonceAccount: await onceAddress(row.wallet, row.id), step: "order" as const, payLink, qr: await QRCode.toString(payLink, { type: "svg", margin: 1 }), ...moved };
     }
     if (row.mode === "sign") return refundStep(row);
     const nonceAccount = await nonceAddress(row.wallet, row.id);

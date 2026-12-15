@@ -46,6 +46,8 @@ export type Step = {
   /** a sign-now order: the Solana Pay link and its code, for a phone */
   payLink?: string;
   qr?: string;
+  /** a coin order the pool has moved past: nothing is offered to sign */
+  moved?: string;
 };
 
 const seed = (rowId: string) => `caltab:${rowId}`;

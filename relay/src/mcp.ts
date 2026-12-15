@@ -6,7 +6,7 @@ import { plain } from "./plain.ts";
 export const ATTRIBUTION = "Data by CoinGecko";
 export const MAX_ORDER_USD = 100;
 export const DRAFTS_PER_DAY = 20;
-const ROOM_PCT = 1; // price room beyond the fee
+const ROOM_PCT = 5; // price room beyond the fee: a draft waits for the user to sign while the price moves
 const DEFAULT_WINDOW_MIN = 30;
 
 /** What the tools need from the relay, always for one tenant's wallet. */

@@ -3,7 +3,7 @@
 import { LAYOUT as L } from "../template/template.ts";
 import { annotated, words, type Calendar, type Written } from "./calendar.ts";
 import type { Sheets, Write } from "./google.ts";
-import { feePct, parseIntent, understand, SWAP_NOTE, type Parsed } from "./intent.ts";
+import { COIN_BAND_PCT, COIN_ROOM_PCT, feePct, parseIntent, understand, SWAP_NOTE, type Parsed } from "./intent.ts";
 import { intentId, orderRow } from "./intents.ts";
 import { withMints } from "./mints.ts";
 import type { Relay } from "./orders.ts";
@@ -150,7 +150,9 @@ export function repeating(e: Written, now: number, markets: string[]): null | { 
   if (!rule || (rule[1] === "DAILY" && rule[2])) return { fix: "only plain daily or weekly repeats are read; use the Recurring tab for others" };
   if (!(minutes >= 5 && minutes <= 1440)) return { fix: "a repeating event needs a start and an end, 5 minutes to a day apart" };
   if (!("within" in price)) return { fix: 'a repeat has no fixed price: say "at market" or "within 1%"' };
-  if (!(price.within <= 2)) return { fix: '"within" can be at most 2%' };
+  // a repeat is for coins: "at market" alone gets a coin's usual room
+  const room = price.dflt ? COIN_ROOM_PCT : price.within;
+  if (!(room <= COIN_BAND_PCT)) return { fix: `"within" can be at most ${COIN_BAND_PCT}%` };
   const zone = e.start?.timeZone;
   if (zone && shifts(zone)) return { fix: `${zone} moves its clocks, and a repeat is kept in UTC: make the event in a time zone without summer time, such as UTC` };
   const every = rule[1] === "DAILY" ? "daily" : WEEKDAYS[new Date(from).getUTCDay()];
@@ -158,7 +160,7 @@ export function repeating(e: Written, now: number, markets: string[]): null | { 
   const action = side === "close" ? "reduce" : side;
   const amount = "pct" in size ? size.pct : "usd" in size ? `$${size.usd}` : size.units;
   return {
-    line: [market, action, amount, every, time, minutes, 60, price.within, "sign", "", true],
-    says: `Each ${every === "daily" ? "day" : every} at ${time} UTC for ${minutes} minutes: ${action} ${amount}${action === "reduce" ? "% of" : "usd" in size ? " of" : ""} ${market}, ${assumed ? "no price written, so at market, " : ""}within ${price.within}% of the mark.${swap ? ` ${SWAP_NOTE}.` : ""} Every occurrence needs your signature.`,
+    line: [market, action, amount, every, time, minutes, 60, room, "sign", "", true],
+    says: `Each ${every === "daily" ? "day" : every} at ${time} UTC for ${minutes} minutes: ${action} ${amount}${action === "reduce" ? "% of" : "usd" in size ? " of" : ""} ${market}, ${assumed ? "no price written, so at market, " : ""}within ${room}% of the mark.${swap ? ` ${SWAP_NOTE}.` : ""} Every occurrence needs your signature.`,
   };
 }

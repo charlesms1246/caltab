@@ -115,7 +115,7 @@ test("Intents: a coin named by its mint is looked up on mainnet, read back, and 
     assert.ok(!(mint in state.markets), "the mint is not listed: it is asked for by name");
     const run = () => intents(m.sheets, w.client, wallet, "mainnet", state, now, "mainnet");
     await run();
-    assert.match(String(m.cells.get("Intents!B2")), /^Buy 100000 .* \(about \$0\.02\), at most 0\.0000001836 each, fee included/);
+    assert.match(String(m.cells.get("Intents!B2")), /^Buy 100000 .* \(about \$0\.02\), at most 0\.0000001908 each, fee included/);
     // a mint with no curve and no pool gets the plain refusal
     assert.match(String(m.cells.get("Intents!B3")), /^\[NEEDS FIX\] we can't find where this coin trades/);
     m.cells.set("Intents!D2", true);

@@ -52,11 +52,11 @@ test("get_price gives USD and SOL; check_token passes the mint on", async () => 
 
 test("a buy by dollars is sized from the worst price, fee and room included, and is a sign-mode draft", async () => {
   const w = fake();
-  // 1% room + 1% fee on 2.4e-7: at most 2.447e-7 each (rounded down to the tick), so $0.01 buys 40,866 whole coins
-  assert.equal(worst("buy", market), 2.447e-7);
-  assert.equal(worst("sell", market), 2.352e-7);
+  // 5% room + 1% fee on 2.4e-7: at most 2.544e-7 each (rounded down to the tick), so $0.01 buys 39,308 whole coins
+  assert.equal(worst("buy", market), 2.544e-7);
+  assert.equal(worst("sell", market), 2.256e-7);
   const r = await w.call("draft_buy", { coin: "PULSE", usd: 0.01 });
-  assert.match(r.content[0].text, /Buy 40,866 PULSE, paying at most 0\.0000002447 USD each/);
+  assert.match(r.content[0].text, /Buy 39,308 PULSE, paying at most 0\.0000002544 USD each/);
   assert.match(r.content[0].text, /before 2027-01-15 08:30 UTC/);
   assert.deepEqual(w.calls.slice(1), [w.calls[1], "recorded"]);
   assert.match(w.calls[1], / PULSE buy sign$/);

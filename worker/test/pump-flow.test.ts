@@ -85,8 +85,8 @@ test("Intents: 'buy 100000 pulse at market' becomes a correct pump PUT and a rev
     const [row] = await w.rows();
     assert.ok(row, "the relay received no row");
     assert.deepEqual([row.market, row.side, row.units, row.mode, row.reduceOnly], ["PULSE", "buy", 100000, "sign", false]);
-    // all-in USD limit: the mark plus the 1% fee, never below the mark and never more than the band plus the fee
-    assert.ok(row.limitPrice >= 1.8e-7 && row.limitPrice <= 1.8e-7 * 1.03, `limit ${row.limitPrice}`);
+    // all-in USD limit: the mark plus 5% room and the 1% fee, never below the mark and never more than the band plus the fee
+    assert.ok(row.limitPrice >= 1.8e-7 && row.limitPrice <= 1.8e-7 * 1.07, `limit ${row.limitPrice}`);
     const html = await (await fetch(row.link.replace("https://relay.example", w.server.address() ? `http://127.0.0.1:${(w.server.address() as any).port}` : ""))).text();
     assert.doesNotMatch(html, /Do not sign/);
     assert.match(html, /Worst case you pay/);
@@ -114,7 +114,7 @@ test("Recurring: '$1 PULSE every sun 06:00' becomes a correct pump PUT when its 
     assert.deepEqual([row.market, row.side, row.mode], ["PULSE", "buy", "sign"]);
     // $1 at 1.8e-7 USD a token, to the whole token
     assert.equal(row.units, Math.floor(1 / 1.8e-7));
-    assert.ok(row.limitPrice >= 1.8e-7 && row.limitPrice <= 1.8e-7 * 1.03, `limit ${row.limitPrice}`);
+    assert.ok(row.limitPrice >= 1.8e-7 && row.limitPrice <= 1.8e-7 * 1.07, `limit ${row.limitPrice}`);
   } finally {
     w.server.close();
   }
@@ -141,7 +141,7 @@ test("Calendar: an event titled 'Buy 100000 PULSE at market' becomes a correct p
     const [row] = await w.rows();
     assert.ok(row, "the relay received no row");
     assert.deepEqual([row.market, row.side, row.units, row.mode], ["PULSE", "buy", 100000, "sign"]);
-    assert.ok(row.limitPrice >= 1.8e-7 && row.limitPrice <= 1.8e-7 * 1.03, `limit ${row.limitPrice}`);
+    assert.ok(row.limitPrice >= 1.8e-7 && row.limitPrice <= 1.8e-7 * 1.07, `limit ${row.limitPrice}`);
     // the window is the event's own
     assert.equal(row.notBefore, Date.parse(store.get("e1").start.dateTime));
     // the review link is on the event, for the user to open, and the readback beside it carries the credit
@@ -176,14 +176,14 @@ test("Calendar: a weekly event 'Buy $1 PULSE' becomes a Recurring line, then a c
     const now = start - 30 * 60_000;
     await titles(s, w.client, cal, wallet, "testnet", w.state, now);
     console.log("recurring line:", ["B", "C", "D", "E", "F", "G", "H", "I", "J", "L", "O"].map((c) => m.cells.get(`Recurring!${c}2`)).join(" | "));
-    assert.match(String(store.get("e1").extendedProperties?.private?.caltabSays), /within 1% of the mark\. The limit also includes pump\.fun's 1% fee\. Every occurrence needs your signature/);
+    assert.match(String(store.get("e1").extendedProperties?.private?.caltabSays), /within 5% of the mark\. The limit also includes pump\.fun's 1% fee\. Every occurrence needs your signature/);
     await recurring(s, w.client, wallet, "testnet", w.state, now);
     await syncOrders(s, w.client, cal, wallet, w.state.markets);
     const [row] = await w.rows();
     assert.ok(row, "the relay received no row");
     assert.deepEqual([row.market, row.side, row.mode], ["PULSE", "buy", "sign"]);
     assert.equal(row.units, Math.floor(1 / 1.8e-7));
-    assert.ok(row.limitPrice >= 1.8e-7 && row.limitPrice <= 1.8e-7 * 1.03, `limit ${row.limitPrice}`);
+    assert.ok(row.limitPrice >= 1.8e-7 && row.limitPrice <= 1.8e-7 * 1.07, `limit ${row.limitPrice}`);
     assert.equal(row.notBefore, start);
   } finally {
     w.server.close();

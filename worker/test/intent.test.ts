@@ -12,7 +12,7 @@ test("hundreds of phrasings: side, market, size, price and time exactly", () => 
   const verbs = [["buy", "buy"], ["Long", "buy"], ["SELL", "sell"], ["short", "sell"]] as const;
   const sizes = [["0.5", { units: 0.5 }], ["2", { units: 2 }], ["1,500", { units: 1500 }], ["$250", { usd: 250 }]] as const;
   const names = [["SOL", "SOL"], ["btc-perp", "BTC"], ["kPEPE", "kPEPE"], ["EurUsd", "EURUSD"]] as const;
-  const prices = [["at 59", { limit: 59 }], ["@59.25", { limit: 59.25 }], ["at market", { within: 1 }], ["within 0.5%", { within: 0.5 }]] as const;
+  const prices = [["at 59", { limit: 59 }], ["@59.25", { limit: 59.25 }], ["at market", { within: 1, dflt: true }], ["within 0.5%", { within: 0.5 }]] as const;
   const times = [
     ["", "2026-12-08T10:05", "2026-12-08T11:05"],
     ["between 14:00 and 14:30 UTC", "2026-12-08T14:00", "2026-12-08T14:30"],
@@ -84,7 +84,7 @@ test("exact numbers, with slipped digits and wrong directions stopped", () => {
 
 test("the Intents tab still needs a price or \"at market\"", () => {
   assert.match((parse("swap 10 USDC to SOL") as { fix: string }).fix, /say a price/);
-  assert.deepEqual(parse("swap 10 USDC to SOL at market"), { side: "buy", size: { usd: 10 }, market: "SOL", price: { within: 1 }, from: at("2026-12-08T10:05Z"), to: at("2026-12-08T11:05Z"), swap: true });
+  assert.deepEqual(parse("swap 10 USDC to SOL at market"), { side: "buy", size: { usd: 10 }, market: "SOL", price: { within: 1, dflt: true }, from: at("2026-12-08T10:05Z"), to: at("2026-12-08T11:05Z"), swap: true });
 });
 
 test("a pump.fun coin at 4e-7: the fee is added to the room asked for, and nothing is lost to rounding", () => {
@@ -94,9 +94,12 @@ test("a pump.fun coin at 4e-7: the fee is added to the room asked for, and nothi
   assert.ok(!("fix" in p) && !("ignore" in p));
   const o = resolveIntent(p, coin);
   assert.ok(!("fix" in o));
-  assert.equal(o.limit, 4.205e-7);
+  // "at market" on a coin gets 5% room beyond the fee; a stated "within 1%" is kept
+  assert.equal(o.limit, 4.37e-7);
+  const tight = resolveIntent(parseIntent("buy 100000 pulse at market within 1%", { now, markets: ["PULSE"] }) as Parsed, coin) as { limit: number };
+  assert.equal(tight.limit, 4.205e-7);
   assert.equal(limitPast("sell", coin.mark, 1, coin.tickSizeUsd, feePct(coin)), 4.041e-7);
-  assert.match(o.readback, /^Buy 100000 PULSE \(about \$0\.04\), at most 0\.0000004205 each, fee included,/);
+  assert.match(o.readback, /^Buy 100000 PULSE \(about \$0\.04\), at most 0\.0000004370 each, fee included,/);
   const far = resolveIntent(parseIntent("buy 100000 pulse at 0.0000005", { now, markets: ["PULSE"] }) as Parsed, coin);
-  assert.match((far as { fix: string }).fix, /more than 3% from the price 0\.0000004123/);
+  assert.match((far as { fix: string }).fix, /more than 11% from the price 0\.0000004123/);
 });

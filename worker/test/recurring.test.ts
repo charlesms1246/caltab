@@ -139,7 +139,7 @@ test("a bad line says why and does not stop the others", async () => {
   assert.match(String(m.cell("Recurring!O2")), /action must be/);
   assert.match(String(m.cell("Recurring!O3")), /no calendar event/);
   assert.equal(m.orders().length, 1);
-  const bad = ["SOL id", "SOL", "reduce", 10, "fri", "14:00", 60, 60, 2.5, "sign", ""];
+  const bad = ["SOL id", "SOL", "reduce", 10, "fri", "14:00", 60, 60, 12, "sign", ""];
   assert.match(String(line(bad)), /price band/);
 });
 

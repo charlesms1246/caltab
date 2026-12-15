@@ -109,10 +109,10 @@ test('the weekly "Swap 10 USDC to …" event: a recurring perp buy, or a questio
   const w = world(event("ok", "Swap 10 USDC to SOL", sunday), event("rbtc", "Swap 10 USDC to RBTC", sunday));
   w.m.sheets.meta = async () => ({ sheets: ["Orders", "Recurring"].map((title) => ({ properties: { title } })) });
   await w.tick();
-  assert.deepEqual(["B", "C", "D", "E", "F", "G", "I"].map((c) => w.m.cells.get(`Recurring!${c}2`)), ["SOL", "buy", "$10", "sun", "06:00", 60, 1]);
+  assert.deepEqual(["B", "C", "D", "E", "F", "G", "I"].map((c) => w.m.cells.get(`Recurring!${c}2`)), ["SOL", "buy", "$10", "sun", "06:00", 60, 5]);
   assert.equal(w.m.cells.get("Recurring!B3"), undefined);
   assert.deepEqual([w.store.get("ok").summary, w.store.get("ok").location], ["Swap 10 USDC to SOL", "Caltab · repeats"]);
-  assert.match(w.store.get("ok").description, /Each sun at 06:00 UTC for 60 minutes: buy \$10 of SOL, no price written, so at market, within 1% of the mark\. This opens a perp position, not a spot swap/);
+  assert.match(w.store.get("ok").description, /Each sun at 06:00 UTC for 60 minutes: buy \$10 of SOL, no price written, so at market, within 5% of the mark\. This opens a perp position, not a spot swap/);
   assert.deepEqual([w.store.get("rbtc").summary, w.store.get("rbtc").location], ["Swap 10 USDC to RBTC", "Caltab · needs fix"]);
   assert.match(w.store.get("rbtc").description, /unknown market RBTC; markets: SOL/);
 });

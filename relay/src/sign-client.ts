@@ -33,6 +33,10 @@ async function showOrder(step: Step, message: string) {
   const r = step.row;
   const short = `${r.wallet.slice(0, 4)}…${r.wallet.slice(-4)}`;
   out.append(table([["Market", r.market, r.market], ["Side", r.side, r.side], ["Units", String(r.units), String(r.units)], ["Wallet", r.wallet, r.wallet]]));
+  if (step.moved) {
+    out.append(el("p", step.moved, { class: "bad", role: "alert" }));
+    return;
+  }
   const phone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const go = route(phone ? "phone" : "desktop", wallets.map((w) => ({ name: w.name, accounts: (w.accounts ?? []).map((a: any) => a.address) })), r.wallet);
 

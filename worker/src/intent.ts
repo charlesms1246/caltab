@@ -5,7 +5,7 @@ export type Parsed = {
   side: "buy" | "sell" | "close";
   size: { units: number } | { usd: number } | { pct: number };
   market: string;
-  price: { limit: number; bound?: "<=" | ">=" } | { within: number };
+  price: { limit: number; bound?: "<=" | ">=" } | { within: number; dflt?: true };
   from: number;
   to: number;
   /** written as a swap: the readback says it is a perp position */
@@ -76,7 +76,7 @@ export function parseIntent(
     const limit = num(g.at ?? g.bounded);
     if (!(limit > 0)) return { fix: "the price must be above 0" };
     price = { limit, ...(g.bound ? { bound: g.bound as "<=" | ">=" } : {}) };
-  } else if (g.mkt || g.pct || ctx.priceOptional) price = { within: num(g.mktpct ?? g.pct ?? String(AT_MARKET_PCT)) };
+  } else if (g.mkt || g.pct || ctx.priceOptional) price = { within: num(g.mktpct ?? g.pct ?? String(AT_MARKET_PCT)), ...(g.mktpct ?? g.pct ? {} : { dflt: true as const }) };
   else return { fix: 'say a price, like "at 59", or "at market"' };
 
   // the time groups are positional: the day words, then HH MM pairs
@@ -127,6 +127,9 @@ export const exact = (x: number) => Number(x.toPrecision(12));
 export const shown = (x: number) => (x >= 0.01 ? String(exact(x)) : x.toFixed(Math.min(20, 3 - Math.floor(Math.log10(x)))));
 
 const BAND_PCT = 2;
+/** A coin order often waits for its signature while the price moves: more room by default, and a wider band. */
+export const COIN_ROOM_PCT = 5;
+export const COIN_BAND_PCT = 10;
 export const SWAP_NOTE = "This opens a perp position, not a spot swap: you receive no coins";
 const when = (t: number) => new Date(t).toISOString().slice(0, 16).replace("T", " ");
 
@@ -138,16 +141,20 @@ export function resolveIntent(p: Parsed, m: Info, position = 0): Order | { fix: 
   const buy = side === "buy";
 
   const fee = feePct(m);
+  const coin = m.venue === "pump";
+  const band = coin ? COIN_BAND_PCT : BAND_PCT;
   let limit: number;
   if ("within" in p.price) {
-    if (!(p.price.within >= 0 && p.price.within <= BAND_PCT)) return { fix: `"within" can be at most ${BAND_PCT}%` };
-    const raw = m.mark * (1 + ((buy ? 1 : -1) * (p.price.within + fee)) / 100);
+    // "at market" with no number asks for the usual room for its kind of market
+    const within = p.price.dflt && coin ? COIN_ROOM_PCT : p.price.within;
+    if (!(within >= 0 && within <= band)) return { fix: `"within" can be at most ${band}%` };
+    const raw = m.mark * (1 + ((buy ? 1 : -1) * (within + fee)) / 100);
     limit = exact((buy ? Math.floor : Math.ceil)(raw / m.tickSizeUsd) * m.tickSizeUsd);
   } else {
     if (p.price.bound && p.price.bound !== (buy ? "<=" : ">=")) return { fix: `a ${side} takes ${buy ? "<=" : ">="} a price` };
     limit = p.price.limit;
     // also catches a slipped digit
-    if (Math.abs(limit / m.mark - 1) * 100 > BAND_PCT + fee) return { fix: `limit ${shown(limit)} is more than ${BAND_PCT + fee}% from the price ${shown(m.mark)}` };
+    if (Math.abs(limit / m.mark - 1) * 100 > band + fee) return { fix: `limit ${shown(limit)} is more than ${band + fee}% from the price ${shown(m.mark)}` };
   }
 
   const raw = "units" in p.size ? p.size.units : "usd" in p.size ? p.size.usd / m.mark : (Math.abs(position) * p.size.pct) / 100;

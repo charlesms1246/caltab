@@ -11,7 +11,7 @@ const DAY = 86_400_000;
 const MINUTE = 60_000;
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 /** The relay's default price band and shortest window. */
-const BAND_PCT = 2;
+const BAND_PCT = 10; // a coin's room; the relay checks the rest
 const MIN_WINDOW_MIN = 5;
 
 const serial = (t: number) => t / DAY + 25_569;

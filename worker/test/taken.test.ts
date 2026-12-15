@@ -37,7 +37,8 @@ test("a sheet whose calendar is taken uses none of it and says why", async () =>
   const m = fake({ "Settings!B1": "FJ8kac6JtZHot1CVCj2JqqRy4DtJE1Usj16J5tqmoQdN" });
   await m.sheets.set([["Orders!A2:J2", [["", "SOL", "sell", 1, 58.6, 47_000, 47_000.05, "sign", false, ""]]]]);
   const touched: string[] = [];
-  const cal = { ...on([event({ caltab: OTHER })]), put: async () => void touched.push("put"), written: async () => (touched.push("written"), []), list: async () => [], remove: async () => {} } as never;
+  // the tick runs on the real clock, so the other setup wrote a day ago by that clock
+  const cal = { ...on([event({ caltab: OTHER }, new Date(Date.now() - 86_400_000).toISOString())]), put: async () => void touched.push("put"), written: async () => (touched.push("written"), []), list: async () => [], remove: async () => {} } as never;
   await tick(m.sheets, async (path, method) => (path === "/v1/rows" ? { rows: [] } : path === "/v1/watches" ? { watches: [] } : method === "PUT" ? { id: "a", status: "pending", link: "https://relay.example/r/a", fill: null } : { asOf: 1, markets: {}, account: null }), cal);
   assert.deepEqual(touched, []);
   assert.equal(m.cells.get("Settings!C4"), TAKEN);
