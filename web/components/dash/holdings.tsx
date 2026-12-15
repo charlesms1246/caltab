@@ -47,7 +47,7 @@ export function Holdings() {
         <p className="text-4xl font-semibold tracking-tight tabular-nums">{h ? money(h.total, fiat) : <Skeleton className="h-10 w-48" />}</p>
         {unpriced > 0 && <p className="mt-1 text-sm text-muted-foreground">{unpriced} {unpriced === 1 ? "coin has" : "coins have"} no price we trust, so {unpriced === 1 ? "it isn't" : "they aren't"} counted.</p>}
       </section>
-      {network === "devnet" ? <Trade /> : <p className="text-sm text-muted-foreground">Trading with real money opens soon. You can already see what your real wallet holds.</p>}
+      {network === "devnet" ? <Trade /> : <p className="text-sm text-muted-foreground">Real money: set Orders network to Mainnet in your sheet, calendar or Notion and name the coin by its address. Caltab isn&apos;t audited yet, so we suggest trying it on devnet first.</p>}
       <Panel title="What you hold" flush>
         <Grid
           head={["Coin", "Amount", "Price", "Worth", "This week"]}

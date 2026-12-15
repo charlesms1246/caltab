@@ -11,12 +11,12 @@
 No new app, no trading screen, no jargon. Prices and holdings in your own currency, from CoinGecko. Your wallet signs.
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-3fcfaa?style=flat-square)](./LICENSE)
-[![Network: Solana devnet](https://img.shields.io/badge/Network-Solana_devnet-222222?style=flat-square&logo=solana&logoColor=white)](#deployments)
+[![Network: Solana mainnet · devnet](https://img.shields.io/badge/Network-Solana_mainnet_·_devnet-222222?style=flat-square&logo=solana&logoColor=white)](#deployments)
 [![Data by CoinGecko](https://img.shields.io/badge/Data_by-CoinGecko-4BCC00?style=flat-square)](#how-the-coingecko-api-is-used)
 [![Venue: pump.fun](https://img.shields.io/badge/Venue-pump.fun_·_PumpSwap-F5844C?style=flat-square)](#how-solana-is-used)
 [![Node 24](https://img.shields.io/badge/Node-24-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](#run-it-yourself)
 
-**[What it does](#what-it-does)** · **[Try it](#try-it)** · **[CoinGecko](#how-the-coingecko-api-is-used)** · **[Solana](#how-solana-is-used)** · **[Built from 1 Dec](#what-was-built-from-1-december)** · **[Proof](#proof-on-devnet)** · **[Run it yourself](#run-it-yourself)**
+**[What it does](#what-it-does)** · **[Try it](#try-it)** · **[CoinGecko](#how-the-coingecko-api-is-used)** · **[Solana](#how-solana-is-used)** · **[Proof](#proof-on-devnet)** · **[Run it yourself](#run-it-yourself)**
 
 </div>
 
@@ -24,11 +24,11 @@ No new app, no trading screen, no jargon. Prices and holdings in your own curren
 |---|---|
 | **Hackathon** | Long Tail (CoinGecko × Superteam), Consumer Apps track |
 | **Live site** | https://caltab.charlesms.dev |
-| **Network** | Solana devnet. A mainnet switch exists in the app; real-money orders stay closed until after judging |
+| **Network** | Solana mainnet and devnet, switchable in the app. Not audited yet: please use devnet |
 | **Relay** | https://caltab-spot-relay-399136014732.asia-south1.run.app (`/health`) |
 
-> ### ⚠️ Solana devnet
-> Small coins can lose most of their value quickly, and rules differ by country: check yours. Not legal or financial advice.
+> ### ⚠️ Mainnet is live, but the code isn't audited
+> Caltab works on Solana mainnet and devnet. Until an independent audit is done, please try it on **devnet**, where SOL is free and nothing has real value; anything you do on mainnet is at your own risk. Small coins can lose most of their value quickly, and rules differ by country: check yours. Not legal or financial advice.
 
 ## What it does
 
@@ -77,7 +77,6 @@ CoinGecko is where every number a person reads comes from. Without it the produc
 | Refuse an order far from the market | `/onchain/simple/networks/solana/token_price/{mint}` | a mainnet order more than 10% from CoinGecko's price is refused |
 
 - **No guessing:** a token CoinGecko can't price is shown as unpriced and left out of totals; an order whose SOL price can't be read is refused.
-- **Devnet honesty:** CoinGecko covers Solana mainnet only. On devnet, a test coin is priced from its own pump.fun pool in SOL, and SOL from CoinGecko; the page says so, and "Before you buy" says CoinGecko can't vouch for a devnet coin.
 - **Attribution:** "Data by CoinGecko" appears wherever its data is shown.
 - Code: [`relay/src/coingecko.ts`](relay/src/coingecko.ts), [`relay/src/check.ts`](relay/src/check.ts), [`relay/src/holdings.ts`](relay/src/holdings.ts). Responses are cached: 30 s for prices, 10 min for rates and daily history, 6 h for token info and pool lists.
 
@@ -88,17 +87,6 @@ CoinGecko is where every number a person reads comes from. Without it the produc
 - **The user signs:** the review page uses Wallet Standard on devnet, and **Solana Pay** transaction requests let a phone wallet scan it. The relay only sends bytes the wallet signed, after checking they are byte for byte the order it built.
 - **The fill is read from the chain:** the relay finds the transaction by its memo, reads the SOL that moved through the curve or pool and the fee, and writes a receipt back to the sheet, calendar event or Notion line.
 - **RPC:** Helius on devnet and mainnet.
-
-## What was built from 1 December
-
-All of it. The repository was started on 2026-12-08 for an earlier Solana hackathon (perpetuals on Phoenix) and forked into this spot-trading entry on 2026-12-14. The interface layer carried over: the rows contract, the Sheets/Calendar/Notion sync, the review and signing page, the time guard and the receipts. What is new for Long Tail:
-
-- the CoinGecko layer: prices by mint, the user's own currency, the week's change, the "Before you buy" check, the 10% order check;
-- the pump.fun venue: bonding-curve and PumpSwap buy and sell builders, the pool reader, coin lists per network, fills read in SOL;
-- holdings in your own currency on the web home page and as `=HOLDINGS()` and `=PRICE()` in the sheet;
-- buy and sell from the web page, with plain-words readback;
-- a devnet/mainnet switch, with mainnet orders signed in the user's wallet only;
-- the site rewritten for people new to crypto, the perps pages, pitch deck and Excel add-in removed, and the AI connector rebuilt for coins (served by the relay at `/mcp`). The deployed relay trades only the listed coins; some perps-era code remains in the relay, unreachable from the coin path.
 
 ## Proof on devnet
 
@@ -148,6 +136,7 @@ The sheet: share it (Editor) and the calendar (Make changes to events) with the 
 | Relay | Google Cloud Run, `caltab-spot-relay`, one instance, order database copied to a bucket |
 | Worker | Google Cloud Run, `caltab-spot-worker`, private, ticked every minute by Cloud Scheduler |
 | Devnet coins listed | [`relay/venue/pump.devnet.json`](relay/venue/pump.devnet.json) |
+| Mainnet | any pump.fun coin, named by its address; signed in your own wallet only |
 
 ## Built with
 
