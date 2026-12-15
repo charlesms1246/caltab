@@ -1,5 +1,6 @@
 // Row store. A row link carries its own key, so a phone can open it without the relay token.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { plain } from "./plain.ts";
 import { DatabaseSync } from "node:sqlite";
 import { logEvent, openDb } from "./db.ts";
 import { FEEDS } from "./pyth.ts";
@@ -208,7 +209,7 @@ export function rowStore(file: string | DatabaseSync, linkSecret: string, public
       row.tenant = old?.tenant ?? mine;
       db.prepare("INSERT OR REPLACE INTO rows (id, body, tenant) VALUES (?, ?, ?)").run(id, JSON.stringify({ ...row, tenant: undefined }), row.tenant);
       if (quota && !old) db.prepare("INSERT INTO made (tenant, at) VALUES (?, ?)").run(mine, Date.now());
-      if (!old || !TERMS.every((k) => old[k] === row[k])) log(row, "saved", `${row.side} ${row.units} ${row.market} at ${row.limit}`);
+      if (!old || !TERMS.every((k) => old[k] === row[k])) log(row, "saved", `${row.side} ${row.units} ${row.market} at ${plain(Number(row.limit))}`);
       return view(row);
     },
 

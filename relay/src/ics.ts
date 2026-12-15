@@ -2,6 +2,7 @@
 // Titled like the Google Calendar events: the order, "Caltab · status" under it, the row link in the
 // body. No attendees, no METHOD.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { plain } from "./plain.ts";
 import { RowError } from "./rows.ts";
 
 type Scheduled = { id: string; status: string; ran?: boolean; link: string; side: string; units: number; market: string; limitPrice: number; notBefore: number; notAfter: number };
@@ -36,7 +37,7 @@ export function calendarFile(rows: Scheduled[], now: number) {
     .filter((r) => r.notAfter - r.notBefore >= MIN_WINDOW_MS && r.notAfter >= now - KEEP_MS)
     .flatMap((r) => {
       const status = r.ran ? "done" : r.status; // ran is set only when no fill was read
-      const title = text(`${r.side === "buy" ? "Buy" : "Sell"} ${r.units} ${r.market} at ${r.limitPrice} or better`);
+      const title = text(`${r.side === "buy" ? "Buy" : "Sell"} ${r.units} ${r.market} at ${plain(r.limitPrice)} or better`);
       return [
         "BEGIN:VEVENT", `UID:ca1${r.id}@caltab`, `DTSTAMP:${stamp(now)}`, `DTSTART:${stamp(r.notBefore)}`, `DTEND:${stamp(r.notAfter)}`,
         `SUMMARY:${title}`, `LOCATION:${text(`Caltab · ${SAYS[status] ?? status}`)}`, `DESCRIPTION:${text(r.link)}`, `URL:${r.link}`, "TRANSP:TRANSPARENT",

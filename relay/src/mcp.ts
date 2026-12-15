@@ -1,6 +1,7 @@
 // What an AI client can do with Caltab, over MCP's streamable HTTP (stateless JSON-RPC). It reads, and it drafts a
 // PENDING sign-mode order for the token's own wallet. It can never sign or send: the user signs in their own wallet.
 import { randomBytes } from "node:crypto";
+import { plain } from "./plain.ts";
 
 export const ATTRIBUTION = "Data by CoinGecko";
 export const MAX_ORDER_USD = 100;
@@ -28,14 +29,6 @@ export type Deps = {
 
 class Refused extends Error {}
 
-// plain decimal with about 4 significant figures, never e-notation
-function plain(x: number) {
-  if (!Number.isFinite(x)) return String(x);
-  if (x === 0) return "0";
-  const digits = Math.min(20, Math.max(0, 3 - Math.floor(Math.log10(Math.abs(x)))));
-  const text = x.toFixed(digits);
-  return digits ? text.replace(/\.?0+$/, "") : text;
-}
 const money = (x: number) => (x >= 0.01 ? x.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : plain(x));
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;

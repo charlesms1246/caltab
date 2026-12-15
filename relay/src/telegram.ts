@@ -2,6 +2,7 @@
 // Without a bot token none of this runs. The token is part of every request's address, so a request's
 // error is never logged as it comes. Link previews are off: a preview would have Telegram open the link.
 import { randomBytes } from "node:crypto";
+import { plain } from "./plain.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { RowError } from "./rows.ts";
 
@@ -73,7 +74,7 @@ export function telegram(db: DatabaseSync, token: string, name: string, request:
       for (const { tenant, ...link } of linked()) {
         const messages: string[] = [];
         const mine = orders(tenant);
-        const words = (r: Order) => `${r.side} ${r.units} ${r.market} at ${r.limitPrice} or better`;
+        const words = (r: Order) => `${r.side} ${r.units} ${r.market} at ${plain(r.limitPrice)} or better`;
         const open = mine.filter((r) => r.mode === "sign" && r.status === "pending" && r.notBefore <= now && now < r.notAfter);
         for (const r of open) if (!link.told.includes(r.id)) messages.push(`Ready to sign: ${words(r)}\n${r.link}`);
         link.told = [...new Set([...link.told, ...open.map((r) => r.id)])].slice(-200);
