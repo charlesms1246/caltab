@@ -42,3 +42,13 @@ test("with a relay but no secret, nothing is forwarded", () => {
   assert.equal(res.status, 503);
   assert.equal(res.headers.get("x-middleware-rewrite"), null);
 });
+
+test("the AI connector goes through as it is, with its token, and without the visitor's session", () => {
+  const token = "ct_" + "a".repeat(43);
+  const header = forwarded("/mcp", { authorization: `Bearer ${token}`, cookie: "__Host-caltab=abc", "x-tenant": "someone" });
+  assert.equal(header.url, "https://relay.test/mcp");
+  assert.equal(header.headers.authorization, `Bearer ${token}`);
+  for (const name of ["cookie", "x-tenant"]) assert.ok(!(name in header.headers), name);
+  assert.equal(header.headers["x-caltab-proxy"], "s".repeat(32));
+  assert.equal(forwarded(`/mcp/${token}`).url, `https://relay.test/mcp/${token}`);
+});

@@ -15,7 +15,7 @@ import type { Connection, Kind } from "@/lib/api";
 import { useConnections, useSource, useTelegram } from "@/lib/live";
 import { MARKS } from "@/lib/marks";
 import { canSeal, seal } from "@/lib/seal";
-import { TEMPLATE_URL } from "@/lib/site";
+import { SITE, TEMPLATE_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 const SERVICE_ACCOUNT = process.env.NEXT_PUBLIC_SERVICE_ACCOUNT_EMAIL;
@@ -162,6 +162,23 @@ function TelegramSetup() {
   );
 }
 
+/** The AI connector: one address, and a token from Settings to sign in with. */
+function YourAi() {
+  const address = `${SITE}/mcp`;
+  return (
+    <Card data-tour="ai">
+      <CardContent className="flex flex-col gap-3 text-sm">
+        <span className="text-base font-medium">Your AI</span>
+        <p>Let Claude or another AI read your holdings and prices and draft orders. It can never sign or send: every draft waits for you to sign it in your own wallet. Up to $100 an order and 20 drafts a day.</p>
+        <p>Make a token under Settings → Tokens, then add this address as a connector:</p>
+        <Copy value={address} label="the connector address" />
+        <p className="text-muted-foreground">Claude Desktop or Cursor: send the token as an <code>Authorization: Bearer &lt;token&gt;</code> header.</p>
+        <p className="text-muted-foreground">claude.ai (no headers): use <code>{address}/&lt;token&gt;</code> as the address. Anyone with that address can act as your AI, so keep it private.</p>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function Connections() {
   const [open, setOpen] = useState<Tool | null>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -225,6 +242,7 @@ export function Connections() {
           </li>
         ))}
       </ul>
+      <YourAi />
       <Dialog open={open !== null} onOpenChange={(now) => !now && setOpen(null)}>
         {/* focus starts on the dialog itself, so that no button's tooltip is open at the start and Esc closes it at once */}
         <DialogContent ref={popup} initialFocus={popup} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">

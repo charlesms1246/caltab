@@ -16,7 +16,7 @@ export function proxy(request: NextRequest) {
   headers.delete("x-mcp-version");
   if (!/^Bearer ct_[A-Za-z0-9_-]+$/.test(headers.get("authorization") ?? "")) headers.delete("authorization");
   // /v1 is for clients with a user token (the Excel add-in), never for a browser's session
-  if (pathname.startsWith("/v1/")) headers.delete("cookie");
+  if (pathname.startsWith("/v1/") || pathname.startsWith("/mcp")) headers.delete("cookie");
   // set on every request, so a visitor's own values never get through
   headers.set("x-caltab-proxy", process.env.PROXY_SECRET);
   // Vercel writes this itself from the connection
@@ -26,5 +26,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/api/:path*", "/r/:path*", "/sign/:path*", "/signed/:path*", "/pay/:path*", "/quick/:path*", "/v1/:path*", "/sign.js", "/quick.js", "/icon.svg", "/inter.woff2"],
+  matcher: ["/api/:path*", "/r/:path*", "/sign/:path*", "/signed/:path*", "/pay/:path*", "/quick/:path*", "/v1/:path*", "/mcp", "/mcp/:path*", "/sign.js", "/quick.js", "/icon.svg", "/inter.woff2"],
 };

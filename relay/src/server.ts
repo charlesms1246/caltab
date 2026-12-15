@@ -22,6 +22,8 @@ import { telegram, type Order } from "./telegram.ts";
 import { COLUMNS, Csv, csv } from "./export.ts";
 import { accounts as userAccounts } from "./auth.ts";
 import { hedgeStore } from "./hedges.ts";
+import { handle as mcpHandle, type Deps as McpDeps } from "./mcp.ts";
+import { Readable } from "node:stream";
 import { accounts, carries, landTransaction, openTransaction } from "./bonded.ts";
 import { DUTY_SIZE, poolAddress, readPool } from "./duty.ts";
 import { keeperClient } from "./keeper-client.ts";
@@ -632,8 +634,36 @@ export function relay(
     return [v, (m: string) => stats.markets.find((s: any) => s.symbol === m)?.mark_price] as const;
   };
 
+  // What the AI connector may do for one tenant: reads, and drafts of its own, through the same paths as the dashboard.
+  function mcpDeps(tenant: string): McpDeps {
+    const ask = (method: string, path: string, body?: object, draft = false) =>
+      route(method, new URL(path, "http://relay"), Readable.from(body === undefined ? [] : [JSON.stringify(body)]) as unknown as IncomingMessage, tenant, "owner", "ai", draft);
+    const mine = () => of(tenant).rows;
+    return {
+      wallet: tenant,
+      holdings: (network, fiat) => ask("GET", `/v1/holdings?wallet=${tenant}&network=${network}&fiat=${fiat}`),
+      markets: async (names, network) => {
+        // a devnet coin named by its mint is found in the whole list
+        const all = network === "devnet" && names.some((n) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(n));
+        return (await ask("GET", `/v1/state?network=${network}${all ? "" : `&markets=${names.map(encodeURIComponent).join(",")}`}`)).markets;
+      },
+      solUsd: () => price("So11111111111111111111111111111111111111112").catch(() => null),
+      check: (mint, network) => ask("GET", `/v1/check?mint=${mint}&network=${network}`),
+      // every order's terms, but a review link only for what the connector drafted itself
+      rows: async () => mine().list(false).map((r: any) => (mine().get(r.id)?.own ? r : { ...r, link: undefined })),
+      put: (id, body) => ask("PUT", `/v1/rows/${id}`, body, true),
+      remove: (id) => ask("DELETE", `/v1/rows/${id}`),
+      own: (id) => {
+        const r = mine().get(id);
+        return r?.own === true && r.status === "pending";
+      },
+      draftsToday: () => (mine().db.prepare("SELECT count(*) AS n FROM drafts WHERE tenant = ? AND at > ?").get(tenant, Date.now() - 86_400_000) as { n: number }).n,
+      recordDraft: () => void mine().db.prepare("INSERT INTO drafts (at, tenant) VALUES (?, ?)").run(Date.now(), tenant),
+    };
+  }
+
   // `as`: the surface a session or a user's own token stands for; workers say theirs in the row.
-  async function route(method: string, url: URL, req: IncomingMessage, tenant: string, role: Role, as?: "dashboard" | "excel") {
+  async function route(method: string, url: URL, req: IncomingMessage, tenant: string, role: Role, as?: "dashboard" | "excel" | "ai", draft = false) {
     const { rows, agentDrafts, watches, hedges, ics, quick } = of(tenant);
     const byAgent = role === "agent";
     if (byAgent && !agentMay(method, url.pathname)) throw new RowError(403, "not allowed for the agent token");
@@ -665,8 +695,9 @@ export function relay(
       const isCoin = body?.network === "mainnet" || pump?.markets.some((m) => m.symbol === body?.market);
       if (spotOnly && !isCoin) throw new RowError(400, "we only trade the coins listed here");
       const [v, stats] = isCoin ? [mainnetVenue(null), { markets: [] as any[] }] : await Promise.all([venue(), cached("/v1/markets/stats/latest", 2_000)]);
-      const { surface = as, connection, ...order } = body ?? {};
-      if (surface !== undefined && !SURFACES.includes(surface)) throw new RowError(400, `surface is one of ${SURFACES.join(", ")}`);
+      const { surface: said, connection, ...order } = body ?? {};
+      const surface = said ?? as; // a client may only name a surface of its own; the connector's is set here
+      if (said !== undefined && !SURFACES.includes(said)) throw new RowError(400, `surface is one of ${SURFACES.join(", ")}`);
       // a connection since removed is simply not recorded
       const known = docs.list(tenant).some((c) => c.id === connection) ? (connection as string) : undefined;
       await holdsDeposit(rows, id, order);
@@ -684,7 +715,7 @@ export function relay(
         coins = { venue: { ...pumpMainnet, markets: [coin] }, solUsd: null };
       }
       if (coins && coins.venue.markets.some((m) => m.symbol === order.market)) coins.solUsd = await price(SOL_MINT).catch(() => null);
-      return rows.put(id, order, v, (m) => stats.markets.find((s: any) => s.symbol === m)?.mark_price, undefined, false, { surface, connection: known }, coins);
+      return rows.put(id, order, v, (m) => stats.markets.find((s: any) => s.symbol === m)?.mark_price, draft ? "agent" : undefined, draft, { surface, connection: known }, coins);
     }
     const row = url.pathname.match(/^\/v1\/rows\/([0-9a-f]{12})$/);
     if (row && method === "PUT") {
@@ -915,6 +946,25 @@ export function relay(
           return send(200, { ok: true });
         }
         throw new RowError(404, "not found");
+      }
+      // the AI connector: a user's own token, in the header or in the address for clients that cannot set one
+      const mcpAt = url.pathname.match(/^\/mcp(?:\/(ct_[A-Za-z0-9_-]{43}))?$/);
+      if (mcpAt) {
+        if (method !== "POST") {
+          res.setHeader("allow", "POST");
+          throw new RowError(405, "the connector takes POST");
+        }
+        const who = users?.tokenTenant(mcpAt[1] ? `Bearer ${mcpAt[1]}` : req.headers.authorization);
+        if (!who) throw new RowError(401, "unauthorized");
+        busy(who, "mcp");
+        const body = await json(req, 16_000);
+        const deps = mcpDeps(who);
+        const out = Array.isArray(body) ? (await Promise.all(body.slice(0, 10).map((m) => mcpHandle(deps, m)))).filter(Boolean) : await mcpHandle(deps, body);
+        if (!out || (Array.isArray(out) && !out.length)) {
+          res.writeHead(202);
+          return res.end();
+        }
+        return send(200, out);
       }
       const signedIn = users && !req.headers.authorization ? users.session(req.headers.cookie) : null;
       if (signedIn) {
