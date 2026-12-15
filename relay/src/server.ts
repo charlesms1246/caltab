@@ -3,10 +3,11 @@ import QRCode from "qrcode";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
-import { address, getBase64Encoder, getSignatureFromTransaction, getTransactionDecoder, type Address, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
+import { address, getBase64Encoder, getCompiledTransactionMessageDecoder, getSignatureFromTransaction, getTransactionDecoder, type Address, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
+import { MEMO_PROGRAM_ADDRESS as MEMO } from "@solana-program/memo";
 import { fetchSysvarClock } from "@solana/sysvars";
 import { fetchMaybeNonce, getNonceSize } from "@solana-program/system";
-import { buildTransaction, signedBy, signedForRow, wire, type Venue } from "./order.ts";
+import { buildTransaction, signedForRow, signedWithBudget, wire, type Venue } from "./order.ts";
 import { describe, differences, page, STYLE } from "./review.ts";
 import { sendIfSimulates } from "./send.ts";
 import { nonceAddress, stepTransaction } from "./steps.ts";
@@ -428,7 +429,7 @@ export function relay(
     const { row, tx, problems, closed } = await prepare(id, k, { blockhash: hash, lastValidBlockHeight: BigInt(String(lastValid)) });
     if (problems.length) throw new RowError(409, "transaction does not match the row");
     if (closed) throw new RowError(409, closed);
-    if (!(await signedBy(transaction, tx.messageBytes, row.wallet).catch(() => false))) throw new RowError(400, "not this row's order signed by its wallet");
+    if (!(await signedWithBudget(transaction, tx.messageBytes, row.wallet).catch(() => false))) throw new RowError(400, "not this row's order signed by its wallet");
     if (!rows.offered(id, row.v, row.tenant)) throw new RowError(409, "the order changed while it was being prepared; open it again");
     // the user's own wallet signed this; the relay only passes it on, to the network the row is on
     const result = await sendIfSimulates(row.network === "mainnet" ? mainnetRpc : rpc!, transaction);
@@ -436,16 +437,39 @@ export function relay(
     return { signature: result.signature };
   }
 
+  // The wallet signed and sent the order itself (so it may have added its own fee instructions) and reports the signature.
+  // It is accepted only once the chain shows a transaction of this row's wallet that carries this row's memo.
+  async function reported(row: ReturnType<typeof rows.open>, signature: string) {
+    if (!/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(signature)) throw new RowError(400, "that is not a transaction signature");
+    const chain = row.network === "mainnet" ? mainnetRpc : rpc!;
+    let found: Awaited<ReturnType<ReturnType<typeof chain.getTransaction>["send"]>> | null = null;
+    // the wallet reports it as soon as it is sent: give the network a few seconds to confirm
+    for (let i = 0; i < 25 && !found; i++) {
+      found = await chain.getTransaction(signature as Signature, { commitment: "confirmed", encoding: "base64", maxSupportedTransactionVersion: 0 }).send().catch(() => null);
+      if (!found) await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (!found) throw new RowError(409, "the network has not confirmed that transaction yet; it will show up in your orders once it does");
+    if (found.meta?.err) throw new RowError(409, "the network ran that transaction and it failed");
+    const message = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(found.transaction[0])).messageBytes);
+    const memo = `caltab:${row.id}`;
+    const carries = message.instructions.some((ix) => message.staticAccounts[ix.programAddressIndex] === MEMO && Buffer.from(ix.data ?? []).toString("utf8") === memo);
+    if (message.staticAccounts[0] !== row.wallet || !carries) throw new RowError(400, "that transaction is not this row's order signed by its wallet");
+    return { signature };
+  }
+
   // A signed nonce setup, cancel or deposit return comes back: it must be exactly what the page was given.
   async function submit(id: string, k: string, req: IncomingMessage) {
     const next = await nextStep(id, k);
-    const { transaction, blockhash, lastValidBlockHeight } = (await json(req)) ?? {};
+    const body = (await json(req)) ?? {};
+    const { transaction, blockhash, lastValidBlockHeight } = body;
+    // the wallet sent it itself and says which transaction: believed only once the chain shows it
+    if (next.step === "order" && next.row.mode === "sign" && typeof body.signature === "string") return reported(next.row, body.signature);
     if (next.step === "order" && next.row.mode === "sign") return sendOrder(id, k, transaction, blockhash, lastValidBlockHeight);
     if (next.step === "order" || next.step === "bond" || next.step === "done") throw new RowError(409, `nothing to submit, next is ${next.step}`);
     const good = async () => {
       const asked = { ...next, blockhash, lastValidBlockHeight };
       const expected = await stepTransaction(asked);
-      return signedBy(transaction, expected.messageBytes, next.row.wallet);
+      return signedWithBudget(transaction, expected.messageBytes, next.row.wallet);
     };
     if (!(await good().catch(() => false))) throw new RowError(400, "not this row's transaction signed by its wallet");
     // the user's own wallet signed this; the relay only passes it on, to the network the row is on

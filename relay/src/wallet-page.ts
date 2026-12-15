@@ -1,4 +1,7 @@
 // What the signing pages share: finding wallets, building elements, asking a wallet to sign.
+import { getBase58Decoder } from "@solana/kit";
+import { sendPath } from "./sign-route.ts";
+
 declare const window: any, document: any;
 
 export const wallets: any[] = [];
@@ -44,4 +47,18 @@ export async function signAll(wallet: any, address: string, messages: Uint8Array
     ...messages.map((m) => ({ account, transaction: unsigned(m), chain: "solana:devnet" })),
   );
   return signed.map((s: any) => btoa(String.fromCharCode(...s.signedTransaction)));
+}
+
+/**
+ * Asks the wallet to sign and send `transaction` (the unsigned wire bytes) itself, as wallets that add their own fee
+ * instructions need. Returns the signature in base58, or null when the wallet has no such feature.
+ */
+export async function signAndSend(wallet: any, address: string, transaction: Uint8Array, chain: string): Promise<string | null> {
+  if (sendPath(Object.keys(wallet.features)) !== "signAndSend") return null;
+  const feature = wallet.features["solana:signAndSendTransaction"];
+  const { accounts } = await wallet.features["standard:connect"].connect();
+  const account = accounts.find((a: any) => a.address === address);
+  if (!account) throw new Error(`Switch the wallet to ${address}`);
+  const [out] = await feature.signAndSendTransaction({ account, transaction, chain });
+  return getBase58Decoder().decode(out.signature);
 }

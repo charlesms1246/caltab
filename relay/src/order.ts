@@ -13,6 +13,7 @@ import {
   compileTransaction,
   createNoopSigner,
   getBase64EncodedWireTransaction,
+  getCompiledTransactionMessageDecoder,
   getPublicKeyFromAddress,
   verifySignature,
   type SignatureBytes,
@@ -168,3 +169,56 @@ export async function signedBy(base64: string, messageBytes: ArrayLike<number>, 
 // What the relay may store: this row's message, signed by the row's wallet.
 export const signedForRow = async (base64: string, row: Row, venue: Venue | PumpVenue, lifetime: Lifetime) =>
   signedBy(base64, (await buildTransaction(row, venue, lifetime)).messageBytes, row.wallet);
+
+const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
+type Compiled = ReturnType<ReturnType<typeof getCompiledTransactionMessageDecoder>["decode"]>;
+
+// An instruction as addresses and bytes, so two messages can be compared whatever their account tables look like.
+const readable = (m: Compiled) =>
+  m.instructions.map((ix) => ({
+    program: m.staticAccounts[ix.programAddressIndex] as string,
+    accounts: (ix.accountIndices ?? []).map((i) => m.staticAccounts[i] as string),
+    data: Buffer.from(ix.data ?? []).toString("hex"),
+  }));
+const rolesOf = (m: Compiled) => {
+  const { numSignerAccounts, numReadonlySignerAccounts, numReadonlyNonSignerAccounts } = m.header;
+  const n = m.staticAccounts.length;
+  return new Map(m.staticAccounts.map((a, i) => [a as string, `${i < numSignerAccounts ? "s" : "n"}${i < numSignerAccounts ? i < numSignerAccounts - numReadonlySignerAccounts : i < n - numReadonlyNonSignerAccounts ? "w" : "r"}`]));
+};
+
+/**
+ * True if `signed` is exactly `expected`, or `expected` plus the compute-budget instructions a wallet adds for its
+ * priority fee (set limit, set price): every one of our instructions and accounts is unchanged and in order, and nothing
+ * else is added. Both messages are given as bytes.
+ */
+export function sameWithBudget(signed: Uint8Array, expected: Uint8Array) {
+  if (Buffer.from(signed).equals(Buffer.from(expected))) return true;
+  const decode = getCompiledTransactionMessageDecoder().decode;
+  let a: Compiled, b: Compiled;
+  try {
+    a = decode(signed);
+    b = decode(expected);
+  } catch {
+    return false;
+  }
+  if (a.version !== b.version || a.lifetimeToken !== b.lifetimeToken || a.staticAccounts[0] !== b.staticAccounts[0]) return false;
+  if ((a.addressTableLookups?.length ?? 0) || (b.addressTableLookups?.length ?? 0)) return false;
+  // only set-limit (2) and set-price (3) of the compute-budget program may be extra
+  const ours = readable(a).filter((ix) => !(ix.program === COMPUTE_BUDGET && ["02", "03"].includes(ix.data.slice(0, 2))));
+  const want = readable(b);
+  if (ours.length !== want.length || ours.some((ix, i) => JSON.stringify(ix) !== JSON.stringify(want[i]))) return false;
+  // every account our instructions use keeps its role: signer or not, writable or not
+  const ra = rolesOf(a);
+  const rb = rolesOf(b);
+  return want.every((ix) => [ix.program, ...ix.accounts].every((acc) => ra.get(acc) === rb.get(acc)));
+}
+
+/** True if these wire bytes carry the wallet's valid signature over `expected`, with at most a wallet's own compute-budget instructions added. */
+export async function signedWithBudget(base64: string, expected: ArrayLike<number>, wallet: string) {
+  const bytes = Buffer.from(base64, "base64");
+  if (bytes[0] !== 1) return false;
+  const message = bytes.subarray(65);
+  if (!sameWithBudget(message, Buffer.from(expected as Uint8Array))) return false;
+  const key = await getPublicKeyFromAddress(address(wallet));
+  return verifySignature(key, bytes.subarray(1, 65) as Uint8Array as SignatureBytes, message);
+}

@@ -2,7 +2,7 @@
 import { plan, type Step } from "./steps.ts";
 
 import { route } from "./sign-route.ts";
-import { el, signAll, table, wallets } from "./wallet-page.ts";
+import { el, signAll, signAndSend, table, wallets } from "./wallet-page.ts";
 
 declare const document: any, location: any, navigator: any;
 
@@ -43,8 +43,11 @@ async function showOrder(step: Step, message: string) {
   const signWith = async (wallet: any) => {
     const built = await call(`/pay/${id}`, { account: r.wallet });
     const wire = Uint8Array.from(atob(built.transaction), (c) => c.charCodeAt(0));
-    const [transaction] = await signAll(wallet, r.wallet, [wire.slice(1 + 64 * wire[0])]);
-    const sent = await call(`/sign/${id}`, { transaction, blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight });
+    // the wallet sends it itself where it can (it may add its own fee instructions); the relay checks the chain
+    const signature = await signAndSend(wallet, r.wallet, wire, (r as any).network === "mainnet" ? "solana:mainnet" : "solana:devnet");
+    const sent = signature
+      ? await call(`/sign/${id}`, { signature })
+      : await call(`/sign/${id}`, { transaction: (await signAll(wallet, r.wallet, [wire.slice(1 + 64 * wire[0])]))[0], blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight });
     out.replaceChildren(el("p", "Sent."), el("a", sent.signature, { href: `https://explorer.solana.com/tx/${sent.signature}?cluster=devnet` }));
   };
 

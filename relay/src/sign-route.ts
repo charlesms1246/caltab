@@ -6,6 +6,9 @@ export type Route =
   | { action: "pay" } // a phone with no wallet in the page: open the wallet app by the Solana Pay link
   | { action: "qr" }; // a computer with no wallet: show the code for the phone
 
+/** How the order leaves a wallet: the wallet sends it itself where it can (it may add fee instructions), else the relay sends what was signed. */
+export const sendPath = (features: string[]) => (features.includes("solana:signAndSendTransaction") ? "signAndSend" : "sign");
+
 export function route(device: "phone" | "desktop", wallets: Seen[], rowWallet: string): Route {
   if (!wallets.length) return { action: device === "phone" ? "pay" : "qr" };
   const holds = wallets.filter((w) => w.accounts.includes(rowWallet));
