@@ -12,7 +12,7 @@ const WEEK_FOR = 20;
 
 export type Network = "devnet" | "mainnet";
 
-export async function holdings(rpc: Rpc<SolanaRpcApi>, wallet: string, fiat: string, network: Network, poolPrice: (mint: string) => Promise<number | null>) {
+export async function holdings(rpc: Rpc<SolanaRpcApi>, wallet: string, fiat: string, network: Network, poolPrice: (mint: string) => Promise<number | null>, names: Record<string, string> = {}) {
   const [{ value: lamports }, ...lists] = await Promise.all([
     rpc.getBalance(address(wallet), { commitment: "confirmed" }).send(),
     ...TOKEN_PROGRAMS.map((programId) => rpc.getTokenAccountsByOwner(address(wallet), { programId }, { encoding: "jsonParsed", commitment: "confirmed" }).send()),
@@ -31,8 +31,8 @@ export async function holdings(rpc: Rpc<SolanaRpcApi>, wallet: string, fiat: str
     coins.map(async ([mint, amount]): Promise<Priced> => {
       const inSol = network === "devnet" ? await poolPrice(mint).catch(() => null) : null;
       const p = network === "mainnet" ? (usd.get(mint) ?? null) : inSol && solUsd ? inSol * solUsd : null;
-      // shortcut: symbol is the shortened mint, upgrade to token metadata if the page needs names
-      return { symbol: `${mint.slice(0, 4)}…${mint.slice(-4)}`, mint, amount, usd: p, weekPct: null, source: network === "mainnet" ? "CoinGecko" : "devnet pool" };
+      // a listed coin by its name; any other by its shortened mint
+      return { symbol: names[mint] ?? `${mint.slice(0, 4)}…${mint.slice(-4)}`, mint, amount, usd: p, weekPct: null, source: network === "mainnet" ? "CoinGecko" : "devnet pool" };
     }),
   );
   const items: Priced[] = [{ symbol: "SOL", mint: SOL_MINT, amount: sol, usd: solUsd, weekPct: null, source: "CoinGecko" }, ...tokens];

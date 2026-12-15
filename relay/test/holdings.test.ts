@@ -27,3 +27,8 @@ test("mainnet: every token priced by CoinGecko from its mint, never from a pool"
   assert.deepEqual(h.rows.map((r) => [r.mint, r.priced]), [[SOL_MINT, true], [COIN, true], [NOPOOL, false], [T22, false]]);
   assert.equal(h.total, 2 * 100 + 2000 * 0.5);
 });
+
+test("a listed coin shows by its name, any other by its shortened mint", async () => {
+  const h = await holdings(rpc as never, "FJ8kac6JtZHot1CVCj2JqqRy4DtJE1Usj16J5tqmoQdN", "usd", "devnet", async (m) => (m === COIN ? 0.001 : null), { [COIN]: "PULSE" });
+  assert.deepEqual(h.rows.map((r) => r.symbol), ["SOL", "PULSE", "NoPo…1111", "T22M…1111"]);
+});

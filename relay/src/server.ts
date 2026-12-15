@@ -813,7 +813,8 @@ export function relay(
       if (network !== "devnet" && network !== "mainnet") throw new RowError(400, "network is devnet or mainnet");
       const reader = network === "mainnet" ? mainnetRpc : rpc;
       if (!reader) throw new RowError(409, "holdings need the relay's devnet connection");
-      return holdings(reader, wallet, fiat, network, (m) => poolPrice(reader, m)).catch((e) => {
+      const names = Object.fromEntries(((network === "mainnet" ? pumpMainnet : pump)?.markets ?? []).map((m) => [m.mint, m.symbol]));
+      return holdings(reader, wallet, fiat, network, (m) => poolPrice(reader, m), names).catch((e) => {
         throw new RowError(e.message.startsWith("we don't have a rate") ? 400 : 502, e.message.startsWith("we don't") ? e.message : "we couldn't value your holdings right now; try again in a minute");
       });
     }
