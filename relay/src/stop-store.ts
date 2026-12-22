@@ -207,7 +207,7 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc: an
       ["Coins protected", `${amountText(s.amount)} ${s.coin}`],
       ...sells(s, price).map((t): [string, string] => [names[t.reason], `at ${plain(t.priceSol)} SOL a coin or ${t.reason === "take" ? "higher" : "lower"}${t.reason === "trail" ? `, ${pct(s.trailBps)} under the highest price while armed` : ""}. You accept at least ${exact(t.leastSol)} for all of them${t.reason === "trail" ? ", more once the price climbs" : ""}`]),
       ["The least you accept", s.minOut === "0" ? `${pct(s.floorBps)} under the price that sets it off. A sale that would bring less does not happen` : `${exact(Number(s.minOut) / 1e9)}. A sale that would bring less does not happen`],
-      ["Stops watching", s.expiry === null ? `${plain(s.hours)} hours after you arm it` : `${new Date(s.expiry * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`],
+      ...(["draft", "armed"].includes(s.status) ? [["Stops watching", s.expiry === null ? `${plain(s.hours)} hours after you arm it` : `${new Date(s.expiry * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`]] as [string, string][] : []),
       ["Wallet", s.wallet],
     ];
   }

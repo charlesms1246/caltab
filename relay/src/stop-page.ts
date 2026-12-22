@@ -19,7 +19,7 @@ ${s.facts.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td><
 <div id="act"></div>
 <p id="note" role="alert"></p>
 <p id="links"></p>
-<h2>Before you arm it</h2>
+<h2>What to know about stops</h2>
 <ul>
 <li><strong>The coins leave your wallet.</strong> While this is armed they sit in an account held by our devnet program, which has not been audited. You can take them back from this page.</li>
 <li>Reaching the price and selling are two transactions, so the sale can be at a different price from the one that set it off.</li>
