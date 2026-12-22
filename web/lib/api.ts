@@ -106,6 +106,8 @@ export interface CaltabApi {
   stops(): Promise<Stop[]>;
   /** makes a stop that does nothing until it is armed from its link */
   stop(id: string, stop: NewStop): Promise<Stop>;
+  /** only one that is not armed */
+  removeStop(id: string): Promise<void>;
   /** counts, what is next, the latest fills, limits and connections, in one read */
   overview(): Promise<Overview>;
   /** prices and funding of every market, and the signed-in wallet's positions */
@@ -164,6 +166,7 @@ const live: CaltabApi = {
   order: (id, order) => call(`/rows/${id}`, "PUT", order),
   stops: async () => (await call<{ stops: Stop[] }>("/stops")).stops,
   stop: (id, stop) => call(`/stops/${id}`, "PUT", stop),
+  removeStop: (id) => done(`/stops/${id}`, "DELETE"),
   history: async (markets) => (await call<{ series: Record<string, [number, number][]> }>(`/markets/history?markets=${encodeURIComponent(markets.join(","))}&span=2h`)).series,
   receipts: async () => (await call<{ receipts: Receipt[] }>("/receipts")).receipts,
   feed: () => call("/feed"),
@@ -223,6 +226,7 @@ function sample(): CaltabApi {
     stop: async () => {
       throw new Error("Sign in with your wallet to protect a coin");
     },
+    removeStop: async () => {},
     // two made-up stops, labelled as such on the page
     stops: async () => {
       const stop = (id: string, over: Partial<Stop>): Stop => ({

@@ -90,11 +90,14 @@ const PAGE: Partial<Record<Stop["status"], string>> = { draft: "arm it", armed: 
 const explorer = (name: string, id: string | null) => id && <a key={name} href={/^https?:/.test(id) ? id : tx(id)} className={link} target="_blank" rel="noreferrer">{name}</a>;
 
 function Stops() {
-  const { source } = useSource();
+  const { source, reload } = useSource();
   const { data, error } = useStops();
+  const [problem, setProblem] = useState<string>();
+  const remove = (id: string) =>
+    source.removeStop(id).then(() => (setProblem(undefined), reload("stops")), (e: Error) => setProblem(e.message));
   return (
     <>
-      <Problem of={[error]} />
+      <Problem of={[problem, error]} />
       <Panel title={source.sample ? "Stops (sample data)" : "Stops"} flush>
         <Grid
           head={["Coins", "Status", "Price now", "Sells", "Price checks", "Links"]}
@@ -107,6 +110,7 @@ function Stops() {
             s.ticks.toLocaleString("en-US"),
             <span key="l" className="flex flex-wrap gap-x-3">
               {s.link && <a href={s.link} className={link}>{PAGE[s.status] ?? "details"}</a>}
+              {s.status === "draft" && <button type="button" onClick={() => remove(s.id)} aria-label={`Remove the unarmed stop for ${s.coin}`} className={link}>remove</button>}
               {explorer("arm tx", s.tx.arm)}
               {explorer("sell tx", s.tx.sell)}
             </span>,
