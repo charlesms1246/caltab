@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
-import { address, getBase64Encoder, getCompiledTransactionMessageDecoder, getSignatureFromTransaction, getTransactionDecoder, type Address, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
+import { address, createKeyPairSignerFromBytes, getBase64Encoder, getCompiledTransactionMessageDecoder, getSignatureFromTransaction, getTransactionDecoder, type Address, type KeyPairSigner, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
 import { MEMO_PROGRAM_ADDRESS as MEMO } from "@solana-program/memo";
 import { fetchSysvarClock } from "@solana/sysvars";
 import { fetchMaybeNonce, getNonceSize } from "@solana-program/system";
@@ -41,6 +41,9 @@ import { mintMarkets, pumpMarkets } from "./pump-market.ts";
 import { holdings } from "./holdings.ts";
 import { tokenCheck } from "./check.ts";
 import { poolPrice } from "./pump-read.ts";
+import { stopStore } from "./stop-store.ts";
+import { stopPage } from "./stop-page.ts";
+import type { StopsFile } from "./stops.ts";
 
 const PHOENIX = process.env.PHOENIX_API_URL || "https://perp-api.phoenix.trade";
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#0a0a0a"/><path d="M42 22a14 14 0 1 0 0 20" fill="none" stroke="#fff" stroke-width="7"/></svg>';
@@ -110,6 +113,11 @@ export function relay(
     tenantCap = 200,
     // the site's own proxy proves itself with this, and then its word on the caller's address counts
     proxySecret = "",
+    // the stop program and its rollup; without it there are no stop orders
+    stops = null as StopsFile | null,
+    stopsEr = null as null | Rpc<SolanaRpcApi>,
+    // pays the network fee of a stop's sale; it has no say over coins, prices or where the SOL goes
+    stopFeeKey = null as KeyPairSigner | null,
   } = {},
 ) {
   if (token.length < 32) throw new Error("RELAY_TOKEN must be at least 32 characters");
@@ -133,6 +141,12 @@ export function relay(
   const settings = tenants(store, tenantCap);
   const docs = connections(store);
   const chats = telegram(store, bot.token, bot.name, bot.request);
+  const solUsd = () => price("So11111111111111111111111111111111111111112").catch(() => null);
+  const stopOrders = stops && pump && rpc ? stopStore({ db: store, linkSecret, publicUrl, home, file: stops, pump, rpc, er: stopsEr ?? (patientRpc(stops.er) as Rpc<SolanaRpcApi>), solUsd, feeKey: stopFeeKey }) : null;
+  const theStops = () => {
+    if (!stopOrders) throw new RowError(409, "stops are not turned on here");
+    return stopOrders;
+  };
   const version = (base: string, raised?: number) => (raised ? `${base}.${raised}` : base);
   // every tenant's rows, for the watcher and for pages that carry a row's own key
   const rows = rowStore(store, linkSecret, publicUrl, bandPct, bonded !== null, null, home);
@@ -569,6 +583,11 @@ export function relay(
     for (const table of ["watches", "fired", "drafts", "hedges", "policy", "connections", "events", "tokens", "sessions", "telegram"])
       store.prepare(`DELETE FROM ${table} WHERE tenant = ?`).run(tenant);
     settings.retire(tenant);
+    if (stopOrders) {
+      const done = stopOrders.clear(tenant);
+      removed += done.removed;
+      kept.push(...done.kept);
+    }
     return { removed, kept };
   }
 
@@ -769,7 +788,16 @@ export function relay(
       await holdsDeposit(rows, row[1]);
       return rows.delete(row[1]);
     }
+    const stop = url.pathname.match(/^\/v1\/stops\/([0-9a-f]{12})$/);
+    if (stop && method === "PUT") {
+      const body = await json(req);
+      const said = body?.surface ?? as;
+      if (said !== undefined && said !== as && !SURFACES.includes(said)) throw new RowError(400, `surface is one of ${SURFACES.join(", ")}`);
+      return theStops().put(tenant === home ? "" : tenant, stop[1], body, said ?? null);
+    }
+    if (stop && method === "DELETE") return theStops().delete(tenant === home ? "" : tenant, stop[1]);
     if (method !== "GET") throw new RowError(405, "method not allowed");
+    if (url.pathname === "/v1/stops") return theStops().list(tenant === home ? "" : tenant);
     if (url.pathname === "/v1/ics") return { url: ics.url, note: ics.note };
     if (url.pathname === "/v1/rows") return { rows: rows.list(byAgent) };
     if (url.pathname === "/v1/policy") return rows.policy();
@@ -896,7 +924,7 @@ export function relay(
         return send(200, fillsFeed(followed[1], followed[2]));
       }
       if (url.pathname === "/health") return send(200, { ok: true, network: "devnet", signing: Boolean((testVenue || pump) && rpc) });
-      if (url.pathname === "/sign.js" || url.pathname === "/quick.js") return reply(200, "text/javascript; charset=utf-8", readFileSync(new URL(`../public${url.pathname}`, import.meta.url), "utf8"));
+      if (url.pathname === "/sign.js" || url.pathname === "/quick.js" || url.pathname === "/stop.js") return reply(200, "text/javascript; charset=utf-8", readFileSync(new URL(`../public${url.pathname}`, import.meta.url), "utf8"));
       if (url.pathname === "/icon.svg") return reply(200, "image/svg+xml", ICON);
       const feed = url.pathname.match(/^\/v1\/ics\/(?:([1-9A-HJ-NP-Za-km-z]{32,44})\/)?([A-Za-z0-9_-]{1,64})\.ics$/);
       if (feed && (req.method === "GET" || req.method === "HEAD")) return reply(200, "text/calendar; charset=utf-8", of(named(feed[1] ?? null)).ics.read(feed[2]));
@@ -919,6 +947,24 @@ export function relay(
         res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         res.setHeader("x-frame-options", "DENY");
         return reply(200, "text/html; charset=utf-8", quickShell);
+      }
+      const stopAt = url.pathname.match(/^\/stop\/([0-9a-f]{12})(\/state|\/tx|\/send)?$/);
+      if (stopAt) {
+        const [, id, what] = stopAt;
+        const mine = theStops();
+        const s = mine.open(id, url.searchParams.get("k") ?? "");
+        // the state is read once a second at most, however many pages ask; what goes to the chain is counted apart
+        count(`stop:${what === "/state" ? "state:" : ""}${s.tenant}:${id}`, what === "/state" ? 600 : rowLimit);
+        if (what === "/tx" || what === "/send") {
+          if (req.method !== "POST") throw new RowError(405, "method not allowed");
+          const body = await json(req);
+          return send(200, await (what === "/tx" ? mine.tx(s, body) : mine.send(s, body)));
+        }
+        if (req.method !== "GET") throw new RowError(405, "method not allowed");
+        const state = await mine.state(s);
+        if (what) return send(200, state);
+        res.setHeader("content-security-policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        return reply(200, "text/html; charset=utf-8", stopPage(state));
       }
       if (open) {
         const [, kind, id, step] = open;
@@ -1066,7 +1112,7 @@ export function relay(
     }
   });
   const notify = () => chats.notify((tenant) => of(tenant).rows.list() as Order[]);
-  return Object.assign(server, { rows, telegram: { receive: chats.receive, notify } });
+  return Object.assign(server, { rows, stops: stopOrders, telegram: { receive: chats.receive, notify } });
 }
 
 async function json(req: IncomingMessage, max = 4096) {
@@ -1120,7 +1166,10 @@ if (import.meta.main) {
         ask: keeperClient(KEEPER_URL, KEEPER_TOKEN, Boolean(process.env.K_SERVICE) && KEEPER_URL.startsWith("https://")),
       }
     : null;
+  const stopFeeKey = process.env.STOP_FEE_KEY_FILE ? await createKeyPairSignerFromBytes(Uint8Array.from(JSON.parse(readFileSync(process.env.STOP_FEE_KEY_FILE, "utf8")))) : null;
   const server = relay(process.env.RELAY_TOKEN ?? "", phoenix, {
+    stops: process.env.STOPS_FILE ? JSON.parse(readFileSync(process.env.STOPS_FILE, "utf8")) : null,
+    stopFeeKey,
     agent,
     bonded,
     linkSecret,
@@ -1160,6 +1209,15 @@ if (import.meta.main) {
     };
     void every(() => server.telegram.receive(), 0);
     void every(() => server.telegram.notify(), 20_000);
+  }
+  if (server.stops) {
+    const watchStops = async () => {
+      for (;;) {
+        await server.stops!.watch().catch((e: Error) => console.error(`stops: ${e.name}`));
+        await new Promise((done) => setTimeout(done, 1_000));
+      }
+    };
+    void watchStops();
   }
   // This process, not the sheet, decides when orders go out.
   // WATCH_RPC_URL gives the watcher an RPC of its own, apart from the one the public pages use.
