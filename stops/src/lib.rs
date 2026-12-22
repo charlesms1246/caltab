@@ -58,7 +58,7 @@ pub mod caltab_stops {
         let now = Clock::get()?.unix_timestamp;
         let (mint, vault, order) = (a.mint.key(), a.vault.key(), a.order.key());
         let curve = read_curve(&a.curve, &mint)?;
-        require!(!curve.complete, Fault::Curve);
+        require!(!curve.complete && curve.plain, Fault::Curve);
         require!(id < 1 << 48, Fault::BadId);
         require!(amount > 0, Fault::BadAmount);
         require!(stop > 0 || take > 0 || trail_bps > 0, Fault::NoTrigger);
@@ -207,7 +207,7 @@ pub mod caltab_stops {
         let a = &ctx.accounts;
         let order = &a.order;
         let (mint, vault, key) = (order.mint, a.vault.key(), order.key());
-        require!(order.status == FIRED, Fault::WrongStatus);
+        require!(order.status == FIRED && !too_late(order, Clock::get()?.unix_timestamp), Fault::WrongStatus);
         require_keys_eq!(key, order_of(order), Fault::WrongAccount);
         require_keys_eq!(a.owner.key(), order.owner, Fault::NotOwner);
         require_keys_eq!(a.mint.key(), mint, Fault::WrongAccount);
@@ -258,7 +258,7 @@ pub mod caltab_stops {
     }
 
     // The coins can only go to the owner. The owner may ask at any time, even while the rollup holds the order;
-    // anyone may once it is cancelled or expired, or fired on a curve that has since closed.
+    // anyone may once it is cancelled or expired, or fired and either too late to sell or on a curve that has closed.
     pub fn refund(ctx: Context<Refund>) -> Result<()> {
         let a = &ctx.accounts;
         let ours = *a.order.owner == crate::ID;
@@ -271,7 +271,7 @@ pub mod caltab_stops {
         if !a.owner.is_signer {
             let open = match order.status {
                 CANCELLED | EXPIRED => true,
-                FIRED => read_curve(&a.curve, &mint)?.complete,
+                FIRED => too_late(&order, Clock::get()?.unix_timestamp) || read_curve(&a.curve, &mint)?.complete,
                 _ => false,
             };
             require!(ours && open, Fault::NotOwner);
@@ -329,6 +329,8 @@ fn save(info: &AccountInfo, order: &StopOrder) -> Result<()> {
 struct Curve {
     price: u64,
     complete: bool,
+    // no mayhem mode and no cashback, whose sales need accounts we do not pass, and priced in SOL
+    plain: bool,
     creator: Pubkey,
 }
 
@@ -342,7 +344,8 @@ fn read_curve(curve: &AccountInfo, mint: &Pubkey) -> Result<Curve> {
     let complete = data[48] != 0;
     // a finished curve is emptied, so it has no price
     let price = if complete { 0 } else { price(number(16), number(8)).ok_or(Fault::Curve)? };
-    Ok(Curve { price, complete, creator: Pubkey::new_from_array(data[49..81].try_into().unwrap()) })
+    let plain = data[81..data.len().min(115)].iter().all(|b| *b == 0);
+    Ok(Curve { price, complete, plain, creator: Pubkey::new_from_array(data[49..81].try_into().unwrap()) })
 }
 
 // How many coins a token account holds, once it is known to be this owner's account for this coin.
@@ -649,7 +652,7 @@ pub enum Fault {
     NotOwner,
     #[msg("the order is not in a state that allows this")]
     WrongStatus,
-    #[msg("this coin has no open curve")]
+    #[msg("this coin has no open curve of the plain kind")]
     Curve,
     #[msg("the order number is too large")]
     BadId,
