@@ -8,8 +8,10 @@ import { intentId, orderRow } from "./intents.ts";
 import { withMints } from "./mints.ts";
 import type { Relay } from "./orders.ts";
 import { testnetPositions } from "./recurring.ts";
+import { eventStatus, eventStop, holding, readStops, stopRef } from "./stops.ts";
 
 const OPEN = ["", "pending", "refused"];
+export const STOP_HERE = "not changed: this event holds a stop; cancel it on its page first, or write the order in a new event";
 const source = (e: { id: string }) => `calendar:${e.id}`;
 
 export async function titles(s: Sheets, relay: Relay, cal: Calendar, wallet: string, network: string, state: any, now: number, ordersOn: "devnet" | "mainnet" = "devnet") {
@@ -27,6 +29,7 @@ export async function titles(s: Sheets, relay: Relay, cal: Calendar, wallet: str
     delete repeats[id];
   };
   const rows = Array.from({ length: 100 }, (_, i) => orders[i] ?? []);
+  const stops = await readStops(relay, written.some((e) => stopRef(e.extendedProperties?.private?.caltabRow)));
   const position = testnetPositions(relay, wallet, network, state);
   const writes: Write[] = [];
   const changes: [string, object][] = [];
@@ -40,6 +43,12 @@ export async function titles(s: Sheets, relay: Relay, cal: Calendar, wallet: str
     const hash = intentId(words(e.summary), e.start?.dateTime ?? "", e.end?.dateTime ?? "");
     const slot = rows.findIndex((r) => r[1] && r[19] === source(e));
     // unchanged words are never read again: "at market" is fixed when first read
+    const held = stopRef(seen?.caltabRow);
+    if (seen?.caltabWords === hash && held) {
+      const change = eventStatus(e, stops, cal.private);
+      if (change) changes.push([e.id, change]);
+      continue;
+    }
     if (seen?.caltabWords === hash) {
       if (slot < 0 && seen.caltabRow) {
         const change = annotated(e, "REMOVED", ["its row was removed from the Orders tab"], cal.private);
@@ -76,6 +85,18 @@ export async function titles(s: Sheets, relay: Relay, cal: Calendar, wallet: str
 
     const parsed = read(e, now, Object.keys(state.markets));
     if (parsed === null) continue;
+    if ("stop" in parsed) {
+      const got = await eventStop(relay, e, parsed.stop, state.markets, ordersOn, wallet, hash, cal.private);
+      if (!got) continue;
+      const { change } = got;
+      if (slot >= 0) put(slot, Array(20).fill(""));
+      changes.push([e.id, { ...change, extendedProperties: { private: { ...change.extendedProperties.private, caltabBy: cal.owner } } }]);
+      continue;
+    }
+    if (held && (!stops || holding(stops.get(held)))) {
+      answer("NEEDS FIX", STOP_HERE, `stop-${held}`);
+      continue;
+    }
     let problem = "fix" in parsed ? parsed.fix : "";
     if (!("fix" in parsed)) {
       try {
@@ -120,6 +141,7 @@ function read(e: Written, now: number, markets: string[]) {
   const to = Date.parse(e.end?.dateTime ?? "");
   const parsed = parseIntent(words(e.summary), { now, markets, window: { from, to }, priceOptional: true });
   if ("ignore" in parsed) return null;
+  if ("stop" in parsed) return parsed;
   if (Number.isNaN(from) || Number.isNaN(to)) return { fix: "give the event a start and end time, not a whole day" };
   return parsed;
 }
@@ -143,6 +165,7 @@ export function repeating(e: Written, now: number, markets: string[]): null | { 
   const parsed = parseIntent(words(e.summary), { now, markets, window: { from: now + 600_000, to: now + 4_200_000 }, priceOptional: true });
   if ("ignore" in parsed) return null;
   if ("fix" in parsed) return parsed;
+  if ("stop" in parsed) return { fix: "a stop does not repeat; write it in a one-off event" };
   const { side, size, price, market, swap, assumed } = parsed as Parsed;
   const from = Date.parse(e.start?.dateTime ?? "");
   const minutes = (Date.parse(e.end?.dateTime ?? "") - from) / 60_000;

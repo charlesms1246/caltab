@@ -13,7 +13,9 @@ export type Parsed = {
   /** no price was written, on a surface where that means "at market" */
   assumed?: true;
 };
-export type Outcome = { ignore: true } | { fix: string } | Parsed;
+/** A sale set off by a price move, watched for `hours` once armed; without `units` it is all the coins held. */
+export type StopWords = { coin: string; units?: number; stopPct?: number; takePct?: number; trailPct?: number; hours: number };
+export type Outcome = { ignore: true } | { fix: string } | { stop: StopWords } | Parsed;
 
 const NUM = "(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?";
 const HHMM = "([01]?\\d|2[0-3]):([0-5]\\d)";
@@ -31,6 +33,14 @@ const CLOSE = new RegExp(`^close (?<share>all|half|${NUM} ?%)(?: of)? (?:my )?${
 const SWAP = new RegExp(
   `^(?<verb>swap) (?:\\$?(?<spend>${NUM}) usdc (?:to|for|into) (?<into>[a-z0-9]+)(?:-perp)?|(?<give>${NUM}) (?<outof>[a-z0-9]+)(?:-perp)? (?:to|for|into) usdc)(?: ${PRICE})?${TIME}$`,
 );
+const LASTS = `(?: for (?<hours>${NUM}) hours?)?`;
+const COINS = `(?:(?<n>${NUM}) )?(?<market>[a-z0-9]+)`;
+const STOPS = [
+  new RegExp(`^sell ${COINS} if (?:- ?(?<fall>${NUM})|\\+ ?(?<rise>${NUM})) ?%${LASTS}$`),
+  new RegExp(`^trail ${COINS} (?<trail>${NUM}) ?%${LASTS}$`),
+  new RegExp(`^bracket ${COINS} - ?(?<fall>${NUM}) ?% \\+ ?(?<rise>${NUM}) ?%${LASTS}$`),
+];
+export const STOP_EXAMPLES = '"sell PULSE if -5%", "sell PULSE if +20%", "trail PULSE 15%" or "bracket PULSE -5% +20%"';
 const FIRST = ["SOL", "BTC", "ETH", "GOLD", "SPY", "EURUSD"];
 
 const num = (s: string) => Number(s.replaceAll(",", ""));
@@ -40,14 +50,23 @@ export function parseIntent(
   text: string,
   ctx: { now: number; markets: string[]; window?: { from: number; to: number }; priceOptional?: boolean },
 ): Outcome {
-  const raw = text.trim().replace(/≤/g, "<=").replace(/≥/g, ">=");
+  const raw = text.trim().replace(/≤/g, "<=").replace(/≥/g, ">=")
+    // phones and documents turn a typed minus into a longer dash
+    .replace(/(?<= )[−–](?= ?\d)/g, "-");
   // only sentences that start like an order are ours to answer
-  if (!/^\W*(buy|sell|long|short|close|swap)\b/i.test(raw.normalize("NFKC").replace(/\p{Cf}/gu, ""))) return { ignore: true };
+  const start = raw.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  const plainly = start.toLowerCase().replace(/\s+/g, " ").replace(/[.!]$/, "");
+  // "trail" and "bracket" are ours only as a stop, or with a percent and a coin we know: a calendar may say "Trail run"
+  const stopLike = /^(trail|bracket) /.test(plainly) && (STOPS.some((r) => r.test(plainly)) || (/\d ?%/.test(plainly) && ctx.markets.some((m) => plainly.split(" ").includes(m.toLowerCase()))));
+  if (!/^\W*(buy|sell|long|short|close|swap)\b/i.test(start) && !stopLike) return { ignore: true };
   if (/[^\x20-\x7e]/.test(raw)) return { fix: "the text has characters that are not plain letters; type it again" };
   const s = raw.toLowerCase().replace(/\s+/g, " ").replace(/[.!]$/, "");
-  if (/\b(if|when|unless|once)\b/.test(s)) return { fix: "conditions are not orders; make a watch instead" };
+  const asStop = STOPS.map((r) => r.exec(s)?.groups).find(Boolean);
+  if (!asStop && /^(trail|bracket)\b/.test(s)) return { fix: `write a stop like ${STOP_EXAMPLES}, with "for 12 hours" after it if you like` };
+  if (!asStop && /\bif\b/.test(s)) return { fix: `conditions are not orders; to sell a coin on a price move write ${STOP_EXAMPLES}, and for anything else make a watch instead` };
+  if (/\b(when|unless|once)\b/.test(s)) return { fix: "conditions are not orders; make a watch instead" };
   if (/\bevery\b/.test(s)) return { fix: "for repeats use a repeating calendar event or the Recurring tab" };
-  const g = (TRADE.exec(s) ?? CLOSE.exec(s) ?? SWAP.exec(s))?.groups;
+  const g = asStop ?? (TRADE.exec(s) ?? CLOSE.exec(s) ?? SWAP.exec(s))?.groups;
   if (!g) return { fix: 'write it like "buy 0.5 SOL at 59 between 14:00 and 14:30 UTC" or "close half SOL at market"' };
 
   const asked = g.market ?? g.into ?? g.outof;
@@ -58,6 +77,16 @@ export function parseIntent(
     if (/^[1-9a-z]{32,44}$/.test(asked)) return { fix: "we can't find where this coin trades (no launch curve and no pool against SOL), so we can't place this order" };
     const list = [...FIRST.filter((m) => ctx.markets.includes(m)), ...ctx.markets.filter((m) => !FIRST.includes(m))];
     return { fix: `unknown market ${asked.toUpperCase()}; markets: ${list.slice(0, 8).join(", ")}${list.length > 8 ? `, … (${list.length} in all)` : ""}` };
+  }
+
+  if (asStop) {
+    const [units, stopPct, takePct, trailPct] = [g.n, g.fall, g.rise, g.trail].map((v) => (v === undefined ? undefined : num(v)));
+    const hours = num(g.hours ?? "24");
+    if (units === 0) return { fix: "the size must be above 0" };
+    if ([stopPct, trailPct].some((v) => v !== undefined && !(v >= 0.1 && v <= 99))) return { fix: "a fall is from 0.1% to 99%" };
+    if (takePct !== undefined && !(takePct >= 0.1 && takePct <= 10_000)) return { fix: "a rise is from 0.1% to 10,000%" };
+    if (!(hours >= 1 && hours <= 168)) return { fix: "a stop is watched for 1 to 168 hours" };
+    return { stop: { coin: found[0], ...(units && { units }), ...(stopPct && { stopPct }), ...(takePct && { takePct }), ...(trailPct && { trailPct }), hours } };
   }
 
   let size: Parsed["size"];

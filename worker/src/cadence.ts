@@ -5,6 +5,7 @@ import { LAYOUT as L } from "../template/template.ts";
 import { api, type Sheets } from "./google.ts";
 import type { Call } from "./notion.ts";
 import type { Relay } from "./orders-core.ts";
+import { holding } from "./stops.ts";
 
 const ACTIVE_MS = 60_000;
 const IDLE_MS = 5 * 60_000;
@@ -38,19 +39,22 @@ export function paced(full: () => Promise<number | void>, typed: () => Promise<s
   };
 }
 
+/** A relay without stops has none. */
+const stopsNow = async (relay: Relay): Promise<any[]> => (await relay("/v1/stops").catch(() => null))?.stops ?? [];
+
 /**
  * Looked after every minute: orders on their way, orders waiting to be signed or sent whose window is
  * open or near, and watches waiting for their level.
  */
 export const open = async (relay: Relay, now = Date.now()) => {
-  const [{ rows }, { watches }] = await Promise.all([relay("/v1/rows"), relay("/v1/watches").catch(() => ({ watches: [] }))]);
+  const [{ rows }, { watches }, stops] = await Promise.all([relay("/v1/rows"), relay("/v1/watches").catch(() => ({ watches: [] })), stopsNow(relay)]);
   // a row without its window is taken as near
   const near = (r: any) => !(r.notBefore - now > SOON_MS);
-  return rows.some((r: any) => r.status === "sent" || ((r.status === "pending" || r.status === "signed") && near(r))) || watches.some((w: any) => !w.paused);
+  return rows.some((r: any) => r.status === "sent" || ((r.status === "pending" || r.status === "signed") && near(r))) || watches.some((w: any) => !w.paused) || stops.some(holding);
 };
 
-/** Orders the relay made or moved on by itself (an AI draft, a fired watch, a tap, a fill). */
-export const rowsNow = async (relay: Relay) => JSON.stringify((await relay("/v1/rows")).rows.map((r: any) => [r.id, r.status]));
+/** Orders and stops the relay made or moved on by itself (an AI draft, a fired watch, a tap, a fill). */
+export const rowsNow = async (relay: Relay) => JSON.stringify([...(await relay("/v1/rows")).rows, ...(await stopsNow(relay))].map((r: any) => [r.id, r.status]));
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 

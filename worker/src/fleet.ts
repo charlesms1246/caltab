@@ -8,6 +8,7 @@ import { idScope } from "./intents.ts";
 import { client, type Call } from "./notion.ts";
 import { notionSurface, setupNotion } from "./notion-surface.ts";
 import type { Relay } from "./orders-core.ts";
+import { holding } from "./stops.ts";
 import { relayClient } from "./relay.ts";
 import { runSurface } from "./runner.ts";
 import { ensure } from "./setup.ts";
@@ -166,7 +167,7 @@ export function fleet(d: Deps, { concurrency = 4, budgetMs = 50_000 } = {}) {
       });
     if (cal && !workspaces.length) errors.set(cal[0], "connected; it needs a sheet or a Notion page to work with");
 
-    const active = await relay("/v1/rows").then((r) => r.rows.some((x: any) => OPEN.includes(x.status)), () => false);
+    const active = await relay("/v1/rows").then((r) => r.rows.some((x: any) => OPEN.includes(x.status)), () => false) || await relay("/v1/stops").then((r) => r.stops.some(holding)).catch(() => false);
     const now = d.now();
     for (const c of list) {
       const error = errors.get(c) ?? "";

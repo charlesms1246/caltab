@@ -3,9 +3,10 @@
 // Orders row; status and links are written back.
 import { LAYOUT as L } from "../template/template.ts";
 import type { Cell, Sheets, Write } from "./google.ts";
-import { parseIntent, understand, type Order } from "./intent.ts";
+import { parseIntent, understand, type Order, type StopWords } from "./intent.ts";
 import { intentId, orderRow } from "./intents.ts";
 import { safeLink, type Relay } from "./orders.ts";
+import { holding, placeStop, readStop, readStops, shownStop, stopRef } from "./stops.ts";
 import { testnetPositions } from "./recurring.ts";
 
 export type Notion = ReturnType<typeof notion>;
@@ -82,7 +83,7 @@ export function notion(token: string, dataSource: string, owner: string, send: t
 const text = (p: any) => (p?.title ?? p?.rich_text ?? []).map((t: any) => t.plain_text).join("");
 const rich = (value: string) => ({ rich_text: value ? [{ text: { content: value.slice(0, 2000) } }] : [] });
 
-export async function notionIntents(s: Sheets, relay: Relay, n: Notion, wallet: string, network: string, state: any, now: number) {
+export async function notionIntents(s: Sheets, relay: Relay, n: Notion, wallet: string, network: string, state: any, now: number, ordersOn: "devnet" | "mainnet" = "devnet") {
   const [orders, stored] = await s.get([L.orderStatus, L.notionSeen]);
   // per page: the words and date last written by the owner
   const seen: Record<string, string> = JSON.parse(String(stored[0]?.[0] || "{}"));
@@ -93,7 +94,9 @@ export async function notionIntents(s: Sheets, relay: Relay, n: Notion, wallet: 
   const writes: Write[] = [];
   const updates: [string, object][] = [];
 
-  for (const page of await n.pages()) {
+  const pages = await n.pages();
+  const stops = await readStops(relay, pages.some((page) => stopRef(text(page.properties["Row id"]))));
+  for (const page of pages) {
     const p = page.properties;
     const words = text(p.Intent).trim();
     if (!words || page.created_by?.id !== n.owner) continue;
@@ -113,7 +116,20 @@ export async function notionIntents(s: Sheets, relay: Relay, n: Notion, wallet: 
       if ((p[name]?.url ?? null) !== url) set[name] = { url };
     };
 
-    if (id && p.Create?.checkbox !== true) {
+    const held = stopRef(id);
+    if (held && (p.Create?.checkbox !== true || !stops)) {
+      const there = stops?.get(held);
+      if (there) {
+        const shown = shownStop(there);
+        say("Readback", shown.readback);
+        say("Status", shown.status);
+        link("Sign link", shown.link);
+        link("Tx", shown.tx);
+      } else if (stops && /^(placing|not )/.test(text(p.Status))) {
+        say("Status", "not made: tick Create again");
+        say("Row id", "");
+      } else if (stops) say("Status", "unknown to this relay");
+    } else if (id && p.Create?.checkbox !== true) {
       const row = rows.find((r) => r[0] === id && r[1]);
       say("Status", row ? String(row[10] || "drafted") : "removed");
       if (row) {
@@ -122,6 +138,7 @@ export async function notionIntents(s: Sheets, relay: Relay, n: Notion, wallet: 
       }
     } else {
       let order: Order | undefined;
+      let stop: StopWords | undefined;
       let readback = "";
       try {
         const from = date?.start?.includes("T") ? Date.parse(date.start) : undefined;
@@ -130,15 +147,34 @@ export async function notionIntents(s: Sheets, relay: Relay, n: Notion, wallet: 
           const window = from === undefined ? undefined : { from, to: date.end ? Date.parse(date.end) : from + 3_600_000 };
           const parsed = parseIntent(words, { now, markets: Object.keys(state.markets), window, priceOptional: true });
           if ("ignore" in parsed) continue;
-          const got = "fix" in parsed ? parsed : await understand(parsed, state, position);
+          const got = "stop" in parsed ? readStop(parsed.stop, state.markets, ordersOn) :  "fix" in parsed ? parsed : await understand(parsed, state, position);
           if ("fix" in got) readback = `[NEEDS FIX] ${got.fix}`;
-          else readback = (order = got).readback;
+          else if ("stop" in parsed) [readback, stop] = [got.readback!, parsed.stop];
+          else readback = (order = got as Order).readback;
         }
       } catch (e) {
         readback = `[NEEDS FIX] ${(e as Error).message}`;
       }
       say("Readback", readback);
-      if (p.Create?.checkbox === true) {
+      if (p.Create?.checkbox === true && holding(stops?.get(held)) && !stop) {
+        say("Status", `not changed: this page holds a stop that is ${stops!.get(held).status}; use another page`);
+        set.Create = { checkbox: false };
+      } else if (p.Create?.checkbox === true && stop && wallet) {
+        // the tick is cleared and the stop named before it is offered, so a failure cannot make a second one
+        const name = async (ref: string) => {
+          await n.update(page.id, { "Row id": rich(ref), Status: rich("placing"), Create: { checkbox: false } });
+          p["Row id"] = { rich_text: [{ plain_text: ref }] };
+          p.Status = { rich_text: [{ plain_text: "placing" }] };
+        };
+        const made = await placeStop(relay, held, intentId("notion", "stop", page.id, Math.floor(now / 60_000)), stop, wallet, "notion", name)
+          .catch((e) => ({ ref: stopRef(text(p["Row id"])), status: `not sure it was made: ${(e as Error).message}`, readback: undefined, link: "", tx: "" }));
+        say("Readback", made.readback ?? readback);
+        say("Status", made.status);
+        say("Row id", made.ref && `stop-${made.ref}`);
+        link("Sign link", made.link);
+        link("Tx", made.tx);
+        set.Create = { checkbox: false };
+      } else if (p.Create?.checkbox === true) {
         const slot = rows.findIndex((r) => !r[1]);
         if (order && wallet && slot >= 0) {
           const row = intentId("notion", page.id, order.from);
@@ -148,7 +184,7 @@ export async function notionIntents(s: Sheets, relay: Relay, n: Notion, wallet: 
           }
           say("Row id", row);
           say("Status", "drafted");
-        } else say("Status", !order ? "needs fix" : wallet ? "Orders tab is full" : "set the wallet in Settings");
+        } else say("Status", !order && !stop ? "needs fix" : wallet ? "Orders tab is full" : "set the wallet in Settings");
         set.Create = { checkbox: false };
       }
     }

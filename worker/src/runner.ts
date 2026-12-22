@@ -3,15 +3,16 @@
 import { verdict } from "./audit.ts";
 import { annotated, mirror, words, type Calendar, type Written } from "./calendar.ts";
 import type { ApiError } from "./google.ts";
-import { feePct, parseIntent, understand, type Order, type Parsed } from "./intent.ts";
+import { feePct, parseIntent, understand, type Order, type Parsed, type StopWords } from "./intent.ts";
 import { intentId } from "./intents.ts";
 import { withMints } from "./mints.ts";
 import { actionsFor, FINISHED, isLost, offer, relayRows, withdraw, type Known, type OrderBody, type Relay, type States, GUARDED, NO_GUARD } from "./orders-core.ts";
 import { limitPast, line, nextRun, occurrence, orderId, sizeOrder, testnetPositions } from "./recurring.ts";
 import { TAKEN, UNCHECKED } from "./calendar.ts";
 import { follow } from "./follow.ts";
-import { MemoryRejected, type Answer, type AuditLine, type OrderView, type Published, type RecurringLine, type Settings, type Surface, type WatchSpec } from "./surface.ts";
-import { repeating } from "./titles.ts";
+import { MemoryRejected, type Answer, type AuditLine, type Intent, type OrderView, type Published, type RecurringLine, type Settings, type Surface, type WatchSpec } from "./surface.ts";
+import { repeating, STOP_HERE } from "./titles.ts";
+import { eventStatus, eventStop, holding, placeStop, readStop, readStops, shownStop, stopRef, type Stops } from "./stops.ts";
 import { CONDITIONS, holds, reading } from "./watches.ts";
 import { decimal } from "./decimal.ts";
 
@@ -137,6 +138,9 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
     for (const id of gone) if (!states.has(id)) delete memory.events[id];
   }
 
+  const intentList = settings && here ? await surface.intents() : [];
+  const stops = await readStops(relay, intentList.some((i) => stopRef(i.rowId)) || (written ?? []).some((e) => stopRef(e.extendedProperties?.private?.caltabRow)));
+
   // repeating events are lines too, read afresh each tick: deleting the event stops them
   const fromEvents: RecurringLine[] = [];
   if (written && cal && settings) {
@@ -152,7 +156,7 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
         continue;
       }
       const held = Object.keys(memory.events).find((id) => memory.events[id] === e.id && live(states.get(id))) ?? "";
-      const made = await fromEvent(e, { relay, states, wallet, world: orderWorld, position, markets: orderNames, now, ordersOn }, held, cal.private);
+      const made = await fromEvent(e, { relay, states, wallet, world: orderWorld, position, markets: orderNames, now, ordersOn, stops }, held, cal.private);
       if (!made) continue;
       if (made.rowId) {
         // a moved event makes a new order: the one it held is not left waiting beside it
@@ -169,9 +173,33 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   for (const e of written ?? []) if (e.extendedProperties?.private?.caltabRow) onEvent[e.extendedProperties.private.caltabRow] = e.id;
   Object.assign(onEvent, memory.events);
 
-  const intentList = settings && here ? await surface.intents() : [];
   await enrich(intentList.map((i) => i.words));
+  /** A page whose words ask for a stop. The order it held before goes first, and one that may still run stays. */
+  const stopFor = async (intent: Intent, p: StopWords): Promise<Answer> => {
+    const read = readStop(p, orderMarkets, ordersOn);
+    if ("fix" in read) return { readback: `[NEEDS FIX] ${read.fix}`, status: "needs fix" };
+    const readback = read.readback!;
+    if (!intent.create) return { readback, status: "" };
+    if (!wallet) return { readback, status: "set the wallet first" };
+    const held = stopRef(intent.rowId);
+    const order = held ? undefined : states.get(intent.rowId ?? "");
+    if (live(order) || (order?.status === "pending" && !(await drop(relay, states, order.id)))) return { readback, status: `not changed: the order this page holds is ${order.status}; cancel it from its link first`, rowId: intent.rowId, link: order.link };
+    // the tick is cleared and the stop named before it is offered, so a failure cannot make a second one
+    const { ref, ...made } = await placeStop(relay, held, intentId(surface.name, "stop", intent.id, Math.floor(now / 60_000)), p, wallet, surface.name, (rowId) => surface.answer(intent.id, { readback, status: "placing", rowId }))
+      // the name written stays, so the next look finds the stop if it was made after all
+      .catch((e) => ({ ref: null, status: `not sure it was made: ${(e as Error).message}` }));
+    return { readback, link: "", tx: "", ...made, ...(ref !== null && { rowId: ref && `stop-${ref}` }) };
+  };
   for (const intent of intentList) {
+    const stop = stopRef(intent.rowId);
+    if (stop && (!intent.create || !stops)) {
+      // unread, so what is shown stays
+      if (!stops) continue;
+      const there = stops.get(stop);
+      const never = /^(placing|not )/.test(intent.status ?? "");
+      await surface.answer(intent.id, there ? { ...shownStop(there), rowId: intent.rowId } : { readback: "", status: never ? "not made: tick Create again" : "unknown to this relay", rowId: never ? "" : intent.rowId });
+      continue;
+    }
     if (intent.rowId && !intent.create) {
       const made = states.get(intent.rowId);
       const b = fields(made);
@@ -187,8 +215,13 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
     try {
       const parsed = parseIntent(intent.words, { now, markets: orderNames, window: intent.window, priceOptional: true });
       if ("ignore" in parsed) continue;
+      if ("stop" in parsed) {
+        await surface.answer(intent.id, await stopFor(intent, parsed.stop));
+        continue;
+      }
       const order = "fix" in parsed ? parsed : await understand(parsed as Parsed, orderWorld, position);
       if ("fix" in order) answer = { readback: `[NEEDS FIX] ${order.fix}`, status: "needs fix" };
+      else if (intent.create && holding(stops?.get(stop))) answer = { readback: order.readback, status: `not changed: this page holds a stop that is ${stops!.get(stop).status}; use another page`, rowId: intent.rowId };
       else if (!intent.create) answer = { readback: order.readback, status: "" };
       else if (!wallet) answer = { readback: order.readback, status: "set the wallet first" };
       else {
@@ -320,12 +353,17 @@ export async function runSurface(surface: Surface, relay: Relay, cal: Calendar |
   return soonest;
 }
 
-type World = { relay: Relay; states: States; wallet: string; world: Parameters<typeof understand>[1]; position: (market: string) => Promise<number>; markets: string[]; now: number; ordersOn: "devnet" | "mainnet" };
+type World = { relay: Relay; states: States; wallet: string; world: Parameters<typeof understand>[1]; position: (market: string) => Promise<number>; markets: string[]; now: number; ordersOn: "devnet" | "mainnet"; stops: Stops | null };
 
 /** The owner's event title as an order: what to write on the event, or null when there is nothing new. */
-async function fromEvent(e: Written, { relay, states, wallet, world, position, markets, now, ordersOn }: World, held = "", hide = false) {
+async function fromEvent(e: Written, { relay, states, wallet, world, position, markets, now, ordersOn, stops }: World, held = "", hide = false) {
   const hash = intentId(words(e.summary), e.start?.dateTime ?? "", e.end?.dateTime ?? "");
-  if (e.extendedProperties?.private?.caltabWords === hash) return null;
+  const seen = e.extendedProperties?.private;
+  const stop = stopRef(seen?.caltabRow);
+  if (seen?.caltabWords === hash) {
+    const change = stop ? eventStatus(e, stops, hide) : null;
+    return change && { rowId: "", change: { ...change, extendedProperties: { private: { ...seen } } } };
+  }
   const window = { from: Date.parse(e.start?.dateTime ?? ""), to: Date.parse(e.end?.dateTime ?? "") };
   const parsed = parseIntent(words(e.summary), { now, markets, window, priceOptional: true });
   if ("ignore" in parsed) return null;
@@ -333,6 +371,11 @@ async function fromEvent(e: Written, { relay, states, wallet, world, position, m
     rowId,
     change: { ...annotated(e, tag, [line], hide), extendedProperties: { private: { caltabWords: hash, caltabSays: hide ? "" : line, caltabRow: rowId } } },
   });
+  if ("stop" in parsed) {
+    if (held) return answer("NEEDS FIX", `not changed: this event's order is ${states.get(held).status}; cancel it from its link first`, held);
+    return eventStop(relay, e, parsed.stop, world.markets, ordersOn, wallet, hash, hide);
+  }
+  if (stop && (!stops || holding(stops.get(stop)))) return answer("NEEDS FIX", STOP_HERE, `stop-${stop}`);
   if (Number.isNaN(window.from) || Number.isNaN(window.to)) return answer("NEEDS FIX", "give the event a start and end time, not a whole day");
   const order = "fix" in parsed ? parsed : await understand(parsed as Parsed, world, position);
   if ("fix" in order) return answer("NEEDS FIX", order.fix);

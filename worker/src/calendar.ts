@@ -188,7 +188,7 @@ export const words = (title = "") => title.replace(/^\[[A-Z ]+\] /, "");
  * With `hide`, of our lines only an order's signing page is kept.
  */
 export function annotated(e: Written, state: string, all: string[], hide = false) {
-  const lines = hide ? all.filter((l) => /^https?:\/\/\S+\/r\//.test(l)) : all;
+  const lines = hide ? all.filter((l) => /^https?:\/\/\S+\/(r|stop)\//.test(l)) : all;
   const [theirs] = (e.description ?? "").split(MARK.trim());
   const summary = words(e.summary);
   // a place they typed themselves is kept after ours

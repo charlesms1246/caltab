@@ -74,10 +74,10 @@ export async function tick(s: Sheets, relay: Relay, cal: Calendar | null = null,
   await s.set(writes);
 
   const nextLine = await recurring(s, relay, wallets[0] ?? "", orderNetwork, orderState, Date.now(), ordersOn);
-  await intents(s, relay, wallets[0] ?? "", orderNetwork, orderState, Date.now(), ordersOn);
+  await intents(s, relay, wallets[0] ?? "", orderNetwork, orderState, Date.now(), ordersOn, hideLinks);
   if (cal) await titles(s, relay, cal, wallets[0] ?? "", orderNetwork, orderState, Date.now(), ordersOn);
   // Notion being down must not hold up the orders already in the sheet
-  if (pages) await notionIntents(s, relay, pages, wallets[0] ?? "", network, state, Date.now()).catch((e) => console.error(reason(e)));
+  if (pages) await notionIntents(s, relay, pages, wallets[0] ?? "", network, state, Date.now(), ordersOn).catch((e) => console.error(reason(e)));
   await syncOrders(s, relay, cal, wallets[0] ?? "", orderState.markets, hideLinks, surface, ordersOn);
   await audit(s, relay, state.markets);
   await watches(s, relay, cal, state, [], sheetUrl, Date.now());
