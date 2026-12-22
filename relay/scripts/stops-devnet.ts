@@ -1,6 +1,9 @@
-// Runs the stops program on devnet with the throwaway tester key: each scenario arms real orders for PULSE, and
+// Runs the stops program on devnet with the throwaway tester key: each scenario arms real orders for one coin, and
 // checks both what must happen and what must be refused. The price drop in `stop` and `floor` is our own sale.
-//   node --env-file=.env scripts/stops-devnet.ts <stop|floor|cancel|escape|bracket|trail|expiry|late|show> [order address]
+//   node --env-file=.env scripts/stops-devnet.ts <stop|floor|cancel|escape|bracket|trail|expiry|late> [coin, default PULSE]
+//   node --env-file=.env scripts/stops-devnet.ts push <coin> [percent, default 8]   sells enough of our own coins to drop the price that far
+//   node --env-file=.env scripts/stops-devnet.ts buy <coin> <coins>
+//   node --env-file=.env scripts/stops-devnet.ts show <coin> <order address>
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -18,7 +21,9 @@ import { devnetOnly } from "./devnet-only.ts";
 const json = (file: string) => JSON.parse(readFileSync(new URL(`../venue/${file}`, import.meta.url), "utf8"));
 const venue = json("stops.devnet.json");
 const pump = json("pump.devnet.json");
-const coin = pump.markets.find((m: any) => m.symbol === "PULSE");
+const [scenario, symbol = "PULSE", arg] = process.argv.slice(2);
+const coin = pump.markets.find((m: any) => m.symbol === symbol);
+if (!coin) throw new Error(`no ${symbol} in the venue file`);
 const url = process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
 await devnetOnly([["devnet", url]]);
 const rpc = patientRpc(url);
@@ -137,7 +142,8 @@ async function refused(label: string, from: any, payer: KeyPairSigner, ixs: Inst
   if (!ok) { console.log((sim.logs ?? []).join("\n")); process.exitCode = 1; }
 }
 const trade = async (side: "buy" | "sell", tokens: number, label: string) => {
-  const row: any = { id: "x", market: "PULSE", side, units: String(tokens), limitSol: side === "buy" ? "0.00000001" : "0.0000000001", wallet: owner.address };
+  const now = Number((await market()).price) * 1e-15;
+  const row: any = { id: "x", market: symbol, side, units: String(tokens), limitSol: (side === "buy" ? now * 2 : now / 2).toFixed(18), wallet: owner.address };
   return send(label, rpc, owner, [await createTokenAccountIdempotent(owner.address, mint, TOKEN), { ...(await curveInstruction(row, pump)), accounts: (await curveInstruction(row, pump)).accounts!.map((a) => (a.address === owner.address ? signs(owner, true) : a)) } as Instruction]);
 };
 
@@ -179,6 +185,7 @@ async function follow(k: Keys, t0: number, until: string[], ms = 60_000) {
   }
   console.log("  ms after our trade confirmed:", JSON.stringify(seen));
   if (last) console.log(`  order: ${last.status}, reason ${last.reason}, armed ${last.armedPrice}, high ${last.high}, fired ${last.firedPrice}, floor ${last.minOut} lamports, proceeds ${last.proceeds}, ticks ${last.ticks}`);
+  if (last) console.log(`  set: stop ${last.stop}, take ${last.take}, trail ${last.trail} bps, floor ${last.floor} bps`);
   return last;
 }
 async function history(k: Keys) {
@@ -190,23 +197,28 @@ async function history(k: Keys) {
 }
 const check = (label: string, ok: boolean) => { console.log(`  ${ok ? "ok" : "FAILED"}: ${label}`); if (!ok) process.exitCode = 1; };
 
-const [scenario, arg] = process.argv.slice(2);
 const spentFrom = [await balance(owner.address), await balance(stranger.address)];
-// PULSE has only about 480,000 coins left before its curve closes for good, so our own trades must stay small. That
-// moves the price about 0.25%, and the triggers here are set tighter than that.
-const COINS = 20_000n * 1_000_000n;
-const MOVE = 350_000;
-const LEFT = 400_000n * 1_000_000n;
-if ((await account(rpc, curve))!.data.readBigUInt64LE(24) < LEFT) throw new Error("too few coins left on the curve to buy safely");
+// PULSE has only about 480,000 coins left before its curve closes for good, so our own trades there must stay small.
+// They move its price about 0.25%, and its triggers are set tighter than that.
+const sizes: Record<string, { protect: number; move: number; left: number; fall: number }> = {
+  PULSE: { protect: 20_000, move: 350_000, left: 400_000, fall: 15 },
+  FRZ: { protect: 5_000_000, move: 42_000_000, left: 300_000_000, fall: 500 },
+};
+const size = sizes[symbol];
+if (!size) throw new Error(`no sizes for ${symbol}`);
+const COINS = BigInt(size.protect) * 1_000_000n;
+const MOVE = size.move;
+const FALL = BigInt(size.fall);
+if ((await account(rpc, curve))!.data.readBigUInt64LE(24) < BigInt(size.left) * 1_000_000n) throw new Error("too few coins left on the curve to buy safely");
 const off = (price: bigint, bps: bigint) => (price * (10_000n + bps)) / 10_000n;
 console.log(`${scenario} | ${new Date().toISOString()} | price ${(await market()).price}, the rollup reads ${(await market(er)).price}`);
 
-if (scenario !== "show" && ((await coins(ownerAta)) ?? 0n) < COINS + 1n) await trade("buy", 21_000, "buy the coins to protect");
+if (!["show", "push", "buy"].includes(scenario!) && ((await coins(ownerAta)) ?? 0n) < COINS + 1n) await trade("buy", size.protect * 1.05, "buy the coins to protect");
 
 if (scenario === "stop") {
   await trade("buy", MOVE, "buy the coins that will push the price down");
   const now = (await market()).price;
-  const k = await arm({ amount: COINS, stop: off(now, -15n) });
+  const k = await arm({ amount: COINS, stop: off(now, -FALL) });
   await pace(k);
   await refused("tick sent directly", er, stranger, [tickIx(k)], /IncorrectAuthority/);
   await refused("start a second time", er, stranger, [startIx(k)], /WrongStatus/);
@@ -227,7 +239,7 @@ if (scenario === "stop") {
 } else if (scenario === "floor") {
   await trade("buy", MOVE, "buy the coins that will push the price down");
   const now = (await market()).price;
-  const k = await arm({ amount: COINS, stop: off(now, -15n), floor: 0 });
+  const k = await arm({ amount: COINS, stop: off(now, -FALL), floor: 0 });
   await trade("sell", MOVE, "our own sale, to push the price down");
   let o = await follow(k, Date.now(), ["FIRED", "SOLD"]);
   await sleep(3000);
@@ -239,7 +251,7 @@ if (scenario === "stop") {
   await send("owner lowers the floor", rpc, owner, [floorIx(k, 3000)]);
   await refused("sell to another wallet", rpc, stranger, [await sellIx(k, { owner: stranger.address })], /NotOwner/);
   await refused("sell from another vault", rpc, stranger, [await sellIx(k, { vaultAta: ownerAta })], /WrongAccount/);
-  await refused("sell on another curve", rpc, stranger, [await sellIx(k, { curve: await bondingCurve(pump.markets[2].mint) })], /WrongAccount/);
+  await refused("sell on another curve", rpc, stranger, [await sellIx(k, { curve: await bondingCurve(pump.markets.find((m: any) => m !== coin && m.program === CURVE).mint) })], /WrongAccount/);
   await send("sell by a stranger", rpc, stranger, [await sellIx(k)]);
   o = await read(rpc, k.order);
   check(`sold for ${o!.proceeds}, floor ${o!.minOut}`, o!.status === "SOLD" && o!.proceeds >= o!.minOut);
@@ -272,7 +284,7 @@ if (scenario === "stop") {
   await follow(b, Date.now(), ["CANCELLED", "REFUNDED"], 30_000);
 } else if (scenario === "bracket" || scenario === "trail") {
   const now = (await market()).price;
-  const k = await arm(scenario === "bracket" ? { amount: COINS, stop: off(now, -1000n), take: off(now, 15n) } : { amount: COINS, trail: 15 });
+  const k = await arm(scenario === "bracket" ? { amount: COINS, stop: off(now, -1000n), take: off(now, FALL) } : { amount: COINS, trail: size.fall });
   await trade("buy", MOVE, "our own buy, to push the price up");
   if (scenario === "trail") {
     await sleep(2500);
@@ -294,7 +306,7 @@ if (scenario === "stop") {
   // fires with a floor it cannot meet, then waits until ten minutes after the expiry
   const before = await coins(ownerAta);
   await trade("buy", MOVE, "buy the coins that will push the price down");
-  const k = await arm({ amount: COINS, stop: off((await market()).price, -15n), floor: 0, seconds: 60 });
+  const k = await arm({ amount: COINS, stop: off((await market()).price, -FALL), floor: 0, seconds: 60 });
   await trade("sell", MOVE, "our own sale, to push the price down");
   const fired = await follow(k, Date.now(), ["FIRED"]);
   check("fired and unsold", fired?.status === "FIRED");
@@ -306,9 +318,20 @@ if (scenario === "stop") {
   await refused("sell ten minutes after the expiry", rpc, stranger, [await sellIx(k)], /WrongStatus/);
   await send("refund by a stranger", rpc, stranger, [refundIx(k, false)]);
   check("every coin is back", (await coins(ownerAta)) === before && (await read(rpc, k.order))!.status === "REFUNDED");
+} else if (scenario === "push") {
+  // on this curve the price goes with 1 / (virtual coins squared)
+  const percent = Number(arg ?? 8);
+  if (!(percent > 0 && percent <= 20)) throw new Error("percent must be over 0 and at most 20");
+  const [from, virtual] = [(await market()).price, Number((await account(rpc, curve))!.data.readBigUInt64LE(8)) / 1e6];
+  await trade("sell", Math.ceil(virtual * (1 / Math.sqrt(1 - percent / 100) - 1)), `our own sale, to push ${symbol} down ${percent}%`);
+  const to = (await market()).price;
+  console.log(`  price ${from} -> ${to}: ${((Number(to) / Number(from) - 1) * 100).toFixed(2)}%`);
+} else if (scenario === "buy" && Number(arg) > 0) {
+  await trade("buy", Number(arg), `buy ${arg} ${symbol}`);
 } else if (scenario === "show" && arg) {
   const o = await read(rpc, arg);
   console.log("Solana", o, "\nrollup", await read(er, arg));
   if (o) await history(await keysOf(address(arg), o.id));
-} else throw new Error("usage: stops-devnet.ts <stop|floor|cancel|escape|bracket|trail|expiry|late|show> [order address]");
+} else throw new Error("see the usage at the top of this file");
 console.log(`price now ${(await market()).price}; tester change ${(await balance(owner.address)) - spentFrom[0]!}, stranger change ${(await balance(stranger.address)) - spentFrom[1]!} lamports`);
+console.log(`tester holds ${Number((await coins(ownerAta)) ?? 0n) / 1e6} ${symbol} and ${Number(await balance(owner.address)) / 1e9} SOL`);
