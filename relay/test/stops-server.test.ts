@@ -44,7 +44,7 @@ const tokens = (amount: bigint): Account => {
 function chain() {
   const accounts = new Map<string, Account>();
   const sent: string[] = [];
-  const net = { accounts, sent, reads: 0, down: false, refuses: false, landed: null as string | null };
+  const net = { accounts, sent, reads: 0, down: false, refuses: false, landed: null as string | null, history: [] as [signature: string, log: string][] };
   const value = (a: string) => {
     const x = accounts.get(a);
     return x ? { owner: x.owner, data: [x.data.toString("base64"), "base64"] } : null;
@@ -57,10 +57,10 @@ function chain() {
     getAccountInfo: (a: string) => answer(() => (net.reads++, { value: value(a) })),
     getMultipleAccounts: (list: string[]) => answer(() => (net.reads++, { value: list.map(value) })),
     getLatestBlockhash: () => answer(() => ({ value: { blockhash: HASH, lastValidBlockHeight: 1n } })),
-    getSignaturesForAddress: () => answer(() => []),
+    getSignaturesForAddress: () => answer(() => net.history.map(([signature]) => ({ signature, err: null }))),
     simulateTransaction: () => answer(() => ({ value: { err: net.refuses ? "no" : null } })),
     sendTransaction: (wire: string) => answer(() => (sent.push(wire), SIG)),
-    getTransaction: () => answer(() => net.landed && { transaction: [net.landed, "base64"], meta: { err: null } }),
+    getTransaction: (sig: string) => answer(() => net.history.some(([x]) => x === sig) ? { meta: { logMessages: [net.history.find(([x]) => x === sig)![1]] } } : net.landed && { transaction: [net.landed, "base64"], meta: { err: null } }),
   } as never;
   return { ...{ net }, rpc };
 }
@@ -238,12 +238,17 @@ test("the watcher follows an order from armed to sold, and never backwards", asy
   w.onRollup({ status: 1, reason: 1, firedPrice: 3_790_000n, minOut: 303_200n });
   await later(() => w.server.stops!.watch(), 6_000);
   assert.deepEqual([(await go("/state")).body.status, (await go("/state")).body.firedPriceSol], ["fired", 3.79e-9]);
+  // newest first; on the rollup its own bookkeeping comes after the check that fired
+  w.base.history = [["sold1", "Program log: Instruction: Sell"], ["armed1", "Program log: Instruction: Arm"]];
+  w.er.history = [["patch1", "MagicRoot: patch"], ["fired1", "Program log: Instruction: Tick"], ["tick1", "Program log: Instruction: Tick"]];
   w.onBase({ status: 2, reason: 1, firedPrice: 3_790_000n, minOut: 303_200n, proceeds: 370_000n });
   await later(() => w.server.stops!.watch(), 12_000);
   w.onBase({ status: 1, reason: 1 });
   await later(() => w.server.stops!.watch(), 20_000);
   const { body } = await go("/state");
   assert.deepEqual([body.status, body.reason, body.proceedsSol, body.actions], ["sold", "stop", 0.00037, []]);
+  assert.deepEqual(Object.values(body.tx).map((x) => (x as string | null)?.split(/[/?]/)[4] ?? null), ["armed1", "fired1", "sold1", null]);
+  assert.match(body.tx.fire, /customUrl=https%3A%2F%2Fer\.example$/);
   assert.deepEqual((events(w.server.rows.db, owner.address) as { kind: string }[]).map((e) => e.kind), ["stop-sold", "stop-fired", "stop-armed", "stop-saved"]);
   w.server.close();
 });

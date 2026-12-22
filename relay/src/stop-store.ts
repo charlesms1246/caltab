@@ -32,9 +32,9 @@ const FIELDS = ["wallet", "coin", "units", "all", "stopPct", "takePct", "stopUsd
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const NOBODY = "11111111111111111111111111111111";
 const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-// a price has to stay across a trigger for this many checks, and a check runs every this many rollup slots
+// a price has to stay across a trigger for this many checks, one every this many rollup slots (10 ms each, so 0.4 s)
 export const CONFIRM = 2;
-export const INTERVAL = 5;
+export const INTERVAL = 40;
 /** How long the sale that follows a trigger has before the relay, or the owner, may push it. */
 export const SALE_MS = 8_000;
 const OFFER_MS = 150_000;
@@ -309,8 +309,13 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     if (!s.tx.arm && base.length) add.arm = base.at(-1)!;
     if (last && !s.tx[last] && base.length > 1) add[last] = base[0];
     if (wantFire) {
-      const [sig] = await list(er);
-      if (sig) add.fire = sig;
+      // the last price check that ran is the one that fired; the rollup's own bookkeeping comes after it
+      for (const sig of (await list(er)).slice(0, 12)) {
+        const found: any = await er.getTransaction(sig as Signature, { commitment: "confirmed", encoding: "json", maxSupportedTransactionVersion: 1 } as never).send(quick()).catch(() => null);
+        if (!found?.meta?.logMessages?.some((x: string) => x.endsWith("Instruction: Tick"))) continue;
+        add.fire = sig;
+        break;
+      }
     }
     const url = (name: string, sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=${name === "fire" ? `custom&customUrl=${encodeURIComponent(file.er)}` : "devnet"}`;
     for (const [name, sig] of Object.entries(add)) s.tx[name as keyof Stop["tx"]] = url(name, sig!);
