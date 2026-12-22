@@ -3,6 +3,7 @@
 // The home page: one answer, what your coins are worth in your own money.
 import { useState } from "react";
 import { Grid, Panel, Problem, tone } from "@/components/dash/parts";
+import { Protect } from "@/components/dash/protect";
 import { Trade } from "@/components/dash/trade";
 import { link } from "@/components/site";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -47,7 +48,7 @@ export function Holdings() {
         <p className="text-4xl font-semibold tracking-tight tabular-nums">{h ? money(h.total, fiat) : <Skeleton className="h-10 w-48" />}</p>
         {unpriced > 0 && <p className="mt-1 text-sm text-muted-foreground">{unpriced} {unpriced === 1 ? "coin has" : "coins have"} no price we trust, so {unpriced === 1 ? "it isn't" : "they aren't"} counted.</p>}
       </section>
-      {network === "devnet" ? <Trade /> : <p className="text-sm text-muted-foreground">Real money: set Orders network to Mainnet in your sheet, calendar or Notion and name the coin by its address. Caltab isn&apos;t audited yet, so we suggest trying it on devnet first.</p>}
+      {network === "devnet" ? <><Trade /><Protect rows={h?.rows} fiat={fiat} /></> : <p className="text-sm text-muted-foreground">Real money: set Orders network to Mainnet in your sheet, calendar or Notion and name the coin by its address. Caltab isn&apos;t audited yet, so we suggest trying it on devnet first.</p>}
       <Panel title="What you hold" flush>
         <Grid
           head={["Coin", "Amount", "Price", "Worth", "This week"]}

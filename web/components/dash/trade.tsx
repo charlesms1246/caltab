@@ -14,7 +14,7 @@ import { worst } from "@/lib/trade";
 import { useAddress } from "@/lib/wallet";
 
 const WINDOW_MS = 3_600_000;
-const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
+export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export function Trade() {

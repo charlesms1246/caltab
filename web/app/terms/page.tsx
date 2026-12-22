@@ -12,7 +12,7 @@ export default function Terms() {
       <Sections
         items={[
           ["A devnet demo", <p key="a">Orders go to Solana devnet only. Sign-up is capped at 200 users. The service is offered as is, and may change or stop.</p>],
-          ["Your keys and your orders", <p key="b">Caltab never holds a private key or seed phrase. Nothing is signed unless your wallet signs it, and you decide what to sign.</p>],
+          ["Your keys and your orders", <p key="b">Caltab never holds a private key or seed phrase. Nothing is signed unless your wallet signs it, and you decide what to sign. A stop you arm holds those coins in an unaudited devnet program until it sells or you cancel.</p>],
           ["Risk", <p key="c">{WARNING}</p>],
           ["Open source", <p key="d">Caltab is licensed under AGPL-3.0. <a href={REPO} className={link}>Read the code or run it yourself</a>.</p>],
           ["Leaving", <p key="e">You can disconnect and delete your data from the dashboard at any time. See <Link href="/privacy" className={link}>Privacy</Link>.</p>],

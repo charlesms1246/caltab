@@ -25,6 +25,35 @@ export type NewOrder = { wallet: string; market: string; side: "buy" | "sell"; u
 export type Position = { market: string; size: number | null; entry: number | null; mark: number | null; unrealizedPnl: number | null; liquidationPrice: number | null };
 export type State = { asOf: number; markets: Record<string, Market>; account: { positions: Position[] } | null };
 export type Network = "devnet" | "mainnet";
+/** A stop: coins put aside on devnet and sold when a price is crossed. Prices are SOL per coin. */
+export type Stop = {
+  id: string;
+  coin: string;
+  mint: string;
+  wallet: string;
+  units: number;
+  status: "draft" | "armed" | "fired" | "sold" | "cancelled" | "expired" | "refunded";
+  reason: string | null;
+  stop: number | null;
+  take: number | null;
+  trailPct: number | null;
+  floorPct: number;
+  priceSol: number | null;
+  priceUsd: number | null;
+  armedPriceSol: number | null;
+  highPriceSol: number | null;
+  firedPriceSol: number | null;
+  proceedsSol: number | null;
+  /** how many times the price has been checked */
+  ticks: number;
+  expiry: number | null;
+  /** the stop's own page, where it is armed; private to its owner */
+  link: string;
+  tx: { arm: string | null; fire: string | null; sell: string | null };
+  words: string;
+  surface: string | null;
+};
+export type NewStop = { wallet: string; coin: string; all: true; stopPct?: number; takePct?: number; trailPct?: number; floorPct: number; hours: number; surface: "dashboard" };
 /** One holding in the user's currency; `priced` false means no price we trust, so it is not totalled. */
 export type Holding = { symbol: string; mint: string; amount: number; source: string; weekPct: number | null } & ({ priced: true; price: number; value: number } | { priced: false });
 export type Holdings = { wallet: string; network: Network; fiat: string; rows: Holding[]; total: number; attribution: string };
@@ -74,6 +103,9 @@ export interface CaltabApi {
   holdings(network: Network, fiat: string): Promise<Holdings>;
   /** makes a pending order; its link opens the page where the wallet reviews and signs it */
   order(id: string, order: NewOrder): Promise<Row>;
+  stops(): Promise<Stop[]>;
+  /** makes a stop that does nothing until it is armed from its link */
+  stop(id: string, stop: NewStop): Promise<Stop>;
   /** counts, what is next, the latest fills, limits and connections, in one read */
   overview(): Promise<Overview>;
   /** prices and funding of every market, and the signed-in wallet's positions */
@@ -130,6 +162,8 @@ const live: CaltabApi = {
   rows: async () => (await call<{ rows: Row[] }>("/rows")).rows,
   holdings: (network, fiat) => call(`/holdings?network=${network}&fiat=${encodeURIComponent(fiat)}`),
   order: (id, order) => call(`/rows/${id}`, "PUT", order),
+  stops: async () => (await call<{ stops: Stop[] }>("/stops")).stops,
+  stop: (id, stop) => call(`/stops/${id}`, "PUT", stop),
   history: async (markets) => (await call<{ series: Record<string, [number, number][]> }>(`/markets/history?markets=${encodeURIComponent(markets.join(","))}&span=2h`)).series,
   receipts: async () => (await call<{ receipts: Receipt[] }>("/receipts")).receipts,
   feed: () => call("/feed"),
@@ -185,6 +219,17 @@ function sample(): CaltabApi {
     me: async () => ({ wallet: "" }),
     order: async () => {
       throw new Error("Sign in with your wallet to place an order");
+    },
+    stop: async () => {
+      throw new Error("Sign in with your wallet to protect a coin");
+    },
+    // two made-up stops, labelled as such on the page
+    stops: async () => {
+      const stop = (id: string, over: Partial<Stop>): Stop => ({
+        id, coin: "PULSE", mint: "AX8THq4kE2utvd22KPJTau1ZKx92VzFw8SRUoyWYZXBg", wallet: "", units: 500_000, status: "armed", reason: null, stop: 2.375e-9, take: 3e-9, trailPct: null, floorPct: 20,
+        priceSol: 2.5e-9, priceUsd: 3.3e-7, armedPriceSol: 2.5e-9, highPriceSol: 2.52e-9, firedPriceSol: null, proceedsSol: null, ticks: 128, expiry: Date.now() + 12 * HOUR, link: "", tx: { arm: null, fire: null, sell: null }, words: "", surface: "dashboard", ...over,
+      });
+      return [stop("00000000000a", {}), stop("00000000000b", { status: "sold", reason: "trail", stop: null, take: null, trailPct: 15, highPriceSol: 2.9e-9, firedPriceSol: 2.45e-9, proceedsSol: 0.0012, ticks: 903, surface: "sheet" })];
     },
     // sample numbers, labelled as such on the page
     holdings: async (network, fiat) => {

@@ -3,6 +3,7 @@
 // Which data the dashboard shows, the user's own or the demo's, and the reads its pages share.
 import { createContext, useContext } from "react";
 import { api, demo, type CaltabApi, type Network } from "@/lib/api";
+import { moving } from "@/lib/stops";
 import { reload, useData } from "@/lib/store";
 
 const Context = createContext<{ source: CaltabApi; scope: string }>({ source: demo, scope: "demo" });
@@ -24,6 +25,11 @@ function useRead<T>(name: string | null, read: (source: CaltabApi) => Promise<T>
 
 export const useOverview = () => useRead("overview", (s) => s.overview(), 20_000);
 export const useHoldings = (network: Network, fiat: string) => useRead(`holdings:${network}:${fiat}`, (s) => s.holdings(network, fiat), 60_000);
+/** Read every 2 seconds, but only while a stop is armed or being sold. */
+export function useStops() {
+  const read = (s: CaltabApi) => s.stops();
+  return useRead("stops", read, moving(useRead("stops", read).data) ? 2_000 : undefined);
+}
 export const useRows = () => useRead("rows", (s) => s.rows(), 20_000);
 export const useEvents = () => useRead("events", (s) => s.events(), 30_000);
 export const useConnections = (waiting = false) => useRead("connections", (s) => s.connections(), waiting ? 20_000 : undefined);

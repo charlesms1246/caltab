@@ -85,7 +85,7 @@ const STORY: { heading: string; points: [string, string][] }[] = [
       ["Your own money", "Holdings and prices in your currency, from CoinGecko."],
       ["Checked before you buy", "Each buy shows what CoinGecko knows about the coin, in plain words."],
       ["A calendar invite that buys", "A repeating event is a repeating buy, with a link to sign each time."],
-      ["One signature, in your own wallet", "The relay sends only what you signed."],
+      ["One signature, in your own wallet", "The relay sends only what you signed. A stop is the one exception: you sign once to arm it, and it sells later."],
     ],
   },
 ];
@@ -108,7 +108,7 @@ export default function HowItWorks() {
           <Tile wedge="green" join={["right", "down"]} className="md:col-start-1"><Stat value="4" label="places to buy from" /></Tile>
           <Tile join={["left", "down"]} className="md:col-start-5"><Chips items={["Sheets", "Calendar", "Notion", "The web page"]} /></Tile>
           <Tile wedge="blue" cut="arc" join="right" className="md:col-start-1"><Bars label="Your holdings, in your own currency" /></Tile>
-          <Tile wedge="red" cut="mirror" join="left" className="md:col-start-5"><Feature tone="yellow" title="Your wallet signs" line="Every order waits for you." /></Tile>
+          <Tile wedge="red" cut="mirror" join="left" className="md:col-start-5"><Feature tone="yellow" title="Your wallet signs" line="Every order waits for you. A stop you armed sells by itself." /></Tile>
         </>
       }
     >
@@ -159,6 +159,12 @@ export default function HowItWorks() {
             </li>
           ))}
         </ol>
+      </Tile>
+      <Tile aria-labelledby="stops" join="down" wedge="red" cut="arc" className="md:col-span-6">
+        <h2 id="stops" className="text-2xl font-semibold tracking-tight">Sell by itself, if the price moves</h2>
+        <p className="text-muted-foreground">Pick a pump.fun test coin you hold and say when to sell: if it falls 5%, if it rises 20%, or if it drops 15% from its highest price. You sign once to arm it. Those coins then move out of your wallet into an account of a devnet program, which checks the coin&apos;s own price again and again.</p>
+        <p className="text-muted-foreground">When the price crosses your line, one transaction marks the stop as set off and a second one sells the coins. The SOL goes to your wallet. You can cancel while it is armed and get the coins back.</p>
+        <p className="text-muted-foreground">Know the limits. This is devnet only and unaudited. A single large trade can set a stop off. If the pool can&apos;t pay the least you accept, the coins stay unsold until you accept less or take them back.</p>
       </Tile>
       <Tile aria-labelledby="setup" className="md:col-span-6">
         <h2 id="setup" className="text-2xl font-semibold tracking-tight">Use only what you need</h2>

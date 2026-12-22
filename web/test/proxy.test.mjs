@@ -8,7 +8,7 @@ registerHooks({ resolve: (name, context, next) => next(name === "next/server" ? 
 
 process.env.RELAY_URL = "https://relay.test";
 process.env.PROXY_SECRET = "s".repeat(32);
-const { proxy } = await import("../proxy.ts");
+const { config, proxy } = await import("../proxy.ts");
 
 /** What the relay would receive. */
 function forwarded(path, headers = {}) {
@@ -51,4 +51,10 @@ test("the AI connector goes through as it is, with its token, and without the vi
   for (const name of ["cookie", "x-tenant"]) assert.ok(!(name in header.headers), name);
   assert.equal(header.headers["x-caltab-proxy"], "s".repeat(32));
   assert.equal(forwarded(`/mcp/${token}`).url, `https://relay.test/mcp/${token}`);
+});
+
+test("a stop's page, its script and its calls reach the relay as they are", () => {
+  for (const path of ["/stop/0a1b2c3d4e5f?k=secret", "/stop/0a1b2c3d4e5f/state", "/stop/0a1b2c3d4e5f/tx", "/stop.js"]) assert.equal(forwarded(path).url, `https://relay.test${path}`);
+  for (const path of ["/stop/:path*", "/stop.js"]) assert.ok(config.matcher.includes(path), path);
+  assert.equal(forwarded("/api/stops/0a1b2c3d4e5f").url, "https://relay.test/v1/stops/0a1b2c3d4e5f");
 });

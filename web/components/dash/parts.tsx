@@ -20,7 +20,7 @@ export const price = (n: number) => (n >= 0.01 ? `$${Number(n.toPrecision(6))}` 
 export const words = (r: Row) => `${r.side === "buy" ? "Buy" : "Sell"} ${r.units.toLocaleString("en-US")} ${r.market.length > 16 ? `${r.market.slice(0, 4)}…${r.market.slice(-4)}` : r.market}, ${r.side === "buy" ? "at most" : "at least"} ${price(r.limitPrice)} each`;
 export const orderLink = (r: Row) => (r.link ? <a href={r.link} className={link}>{words(r)}</a> : words(r));
 /** A SOL amount with four significant figures, never in e-notation. */
-const sol = (n: number) => (n === 0 ? "0" : n.toFixed(Math.min(20, Math.max(0, 3 - Math.floor(Math.log10(Math.abs(n)))))));
+export const sol = (n: number) => (n === 0 ? "0" : n.toFixed(Math.min(20, Math.max(0, 3 - Math.floor(Math.log10(Math.abs(n)))))));
 /** A pump.fun fill is in SOL; anything else in dollars. */
 export const fillPrice = (r: Pick<Row, "fill">, what: "price" | "fee" = "price") =>
   r.fill ? (r.fill.currency === "SOL" ? `${sol(r.fill[what])} SOL` : usd(r.fill[what], what === "fee" ? 3 : 2)) : "–";
