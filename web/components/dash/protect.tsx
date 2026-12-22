@@ -69,7 +69,7 @@ export function Protect({ rows, fiat }: { rows?: Holding[]; fiat: string }) {
         {said ? (
           <p className="text-sm">{said.what} {said.least} It stops watching after {HOURS} hours.</p>
         ) : (
-          <p className="text-sm text-muted-foreground">{!rows ? "Reading your coins…" : !coin ? "You hold no test coin with a price yet. Buy one above first." : "Fill in at least one percent above 0. A fall or a drop must be under 100."}</p>
+          <p className="text-sm text-muted-foreground">{!rows ? "Reading your coins…" : !coin ? "You hold no test coin with a price yet. Buy one above first." : "Fill in at least one percent, 0.1 or more. A fall or a drop can be at most 99."}</p>
         )}
         <Problem of={[error]} />
         {made ? (
@@ -86,7 +86,7 @@ export function Protect({ rows, fiat }: { rows?: Holding[]; fiat: string }) {
   );
 }
 
-const PAGE: Partial<Record<Stop["status"], string>> = { draft: "arm it", armed: "open or cancel", fired: "open" };
+const PAGE: Partial<Record<Stop["status"], string>> = { draft: "arm it", armed: "open or cancel", fired: "open", cancelled: "get the coins back", expired: "get the coins back" };
 const explorer = (name: string, id: string | null) => id && <a key={name} href={/^https?:/.test(id) ? id : tx(id)} className={link} target="_blank" rel="noreferrer">{name}</a>;
 
 function Stops() {
@@ -103,7 +103,7 @@ function Stops() {
             `${s.units.toLocaleString("en-US", { maximumFractionDigits: 6 })} ${s.coin}`,
             <span key="s" className="flex items-center gap-2">{status(s.status)}{s.proceedsSol ? `for ${sol(s.proceedsSol)} SOL` : ""}</span>,
             s.priceSol ? `${sol(s.priceSol)} SOL` : "no price",
-            <span key="w" className="whitespace-normal">{sellsAt(s).map(([word, at]) => `${word} ${sol(at)} SOL`).join(", or ") || "–"}</span>,
+            <span key="w">{sellsAt(s).map(([word, at]) => <span key={word} className="block">{word} {sol(at)} SOL</span>)}</span>,
             s.ticks.toLocaleString("en-US"),
             <span key="l" className="flex flex-wrap gap-x-3">
               {s.link && <a href={s.link} className={link}>{PAGE[s.status] ?? "details"}</a>}

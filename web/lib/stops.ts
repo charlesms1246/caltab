@@ -9,7 +9,8 @@ export const FLOOR_PCT = 20;
 /** The typed percents: an empty box is off, and null means they make no stop. */
 export function triggers(fall: string, rise: string, trail: string): Triggers | null {
   const [stopPct, takePct, trailPct] = [fall, rise, trail].map((s) => (s.trim() ? Number(s) : undefined));
-  const bad = [stopPct, takePct, trailPct].some((n) => n !== undefined && !(n > 0)) || (stopPct ?? 0) >= 100 || (trailPct ?? 0) >= 100;
+  const within = (n: number | undefined, most: number) => n === undefined || (n >= 0.1 && n <= most);
+  const bad = !within(stopPct, 99) || !within(takePct, 10_000) || !within(trailPct, 99);
   if (bad || !(stopPct || takePct || trailPct)) return null;
   return { ...(stopPct && { stopPct }), ...(takePct && { takePct }), ...(trailPct && { trailPct }) };
 }
