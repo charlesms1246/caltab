@@ -673,3 +673,39 @@ pub enum Fault {
     #[msg("the sale would return less than the floor")]
     BelowFloor,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // PULSE's curve on devnet, up to the end of its quote mint, with one byte changed
+    fn reading(change: Option<(usize, u8)>, owner: Pubkey) -> Result<Curve> {
+        let mint = pubkey!("AX8THq4kE2utvd22KPJTau1ZKx92VzFw8SRUoyWYZXBg");
+        let mut data = CURVE_TAG.to_vec();
+        for n in [280_380_317_853_082u64, 1_148_088_616, 480_317_853_082, 848_088_616, 1_000_000_000_000_000] {
+            data.extend_from_slice(&n.to_le_bytes());
+        }
+        data.push(0);
+        data.extend_from_slice(&[7; 32]);
+        data.extend_from_slice(&[0; 34]);
+        assert_eq!(data.len(), 115);
+        if let Some((at, value)) = change {
+            data[at] = value;
+        }
+        let (key, mut lamports) = (curve_of(&mint), 1);
+        let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &owner, false);
+        read_curve(&info, &mint)
+    }
+
+    #[test]
+    fn a_curve_is_read_by_owner_and_type_and_only_plain_ones_are_plain() {
+        let pulse = reading(None, PUMP).unwrap();
+        assert!(pulse.plain && !pulse.complete && pulse.price == 4_094_754 && pulse.creator == Pubkey::new_from_array([7; 32]));
+        for at in [81, 82, 83, 114] {
+            assert!(!reading(Some((at, 1)), PUMP).unwrap().plain);
+        }
+        let closed = reading(Some((48, 1)), PUMP).unwrap();
+        assert!(closed.complete && closed.price == 0);
+        assert!(reading(Some((0, 1)), PUMP).is_err() && reading(None, TOKEN).is_err());
+    }
+}
