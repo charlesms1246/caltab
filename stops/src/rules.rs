@@ -83,3 +83,126 @@ pub fn step(o: &mut StopOrder, price: u64, complete: bool, now: i64, slot: u64) 
     }
     Some(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P: u64 = 4_000_000; // about PULSE's price
+    fn order() -> StopOrder {
+        StopOrder {
+            owner: Default::default(), id: 1, mint: Default::default(), amount: 1_000_000_000_000, stop: 0, take: 0, trail_bps: 0, floor_bps: 2_000,
+            confirm: 2, hits: 0, high: P, armed_price: P, fired_price: 0, min_out: 0, expiry: 1_000, interval: 10, crank: Default::default(),
+            ticks: 0, status: ARMED, reason: 0, proceeds: 0, bump: 0, last_slot: 0,
+        }
+    }
+    // Feeds prices one interval apart and says how many it took to leave ARMED, 0 if it never did.
+    fn feed(o: &mut StopOrder, prices: &[u64]) -> usize {
+        for (i, p) in prices.iter().enumerate() {
+            let slot = o.last_slot + o.interval as u64;
+            step(o, *p, false, 0, slot).unwrap();
+            if o.status != ARMED {
+                return i + 1;
+            }
+        }
+        0
+    }
+
+    #[test]
+    fn price_is_lamports_per_raw_unit() {
+        assert_eq!(price(1_148_088_616, 280_380_317_853_082), Some(4_094_754));
+        assert_eq!(price(1, 0), None);
+        assert_eq!(price(u64::MAX, 1), None);
+    }
+
+    #[test]
+    fn a_stop_fires_at_its_level_and_not_above() {
+        let mut o = StopOrder { stop: 3_800_000, ..order() };
+        assert_eq!(feed(&mut o, &[3_800_001; 5]), 0);
+        assert_eq!(feed(&mut o, &[3_800_000, 3_700_000]), 2);
+        assert_eq!((o.status, o.reason, o.fired_price), (FIRED, STOP, 3_700_000));
+        // 1,000,000 coins x 3.8e6 / 1e12, less 20%: measured from the level, not from the price that crossed it
+        assert_eq!(o.min_out, 3_040_000);
+        assert_eq!(o.ticks, 7);
+    }
+
+    #[test]
+    fn a_take_fires_at_its_level_and_not_below() {
+        let mut o = StopOrder { take: 4_400_000, ..order() };
+        assert_eq!(feed(&mut o, &[4_399_999, 4_400_000, 4_399_999, 4_400_000, 4_500_000]), 5);
+        assert_eq!((o.reason, o.min_out), (TAKE, 3_520_000));
+    }
+
+    #[test]
+    fn a_trail_follows_the_high_up_and_never_down() {
+        let mut o = StopOrder { trail_bps: 1_000, ..order() };
+        assert_eq!(feed(&mut o, &[5_000_000, 4_600_000, 4_500_001]), 0);
+        assert_eq!(o.high, 5_000_000);
+        assert_eq!(feed(&mut o, &[4_500_000, 4_400_000]), 2);
+        assert_eq!((o.reason, o.min_out), (TRAIL, 3_600_000));
+    }
+
+    #[test]
+    fn a_bracket_fires_on_either_side() {
+        let both = || StopOrder { stop: 3_800_000, take: 4_400_000, ..order() };
+        let (mut down, mut up) = (both(), both());
+        assert_eq!((feed(&mut down, &[1, 1]), down.reason), (2, STOP));
+        assert_eq!((feed(&mut up, &[u64::MAX / 2, u64::MAX / 2]), up.reason), (2, TAKE));
+    }
+
+    #[test]
+    fn confirmation_starts_again_when_the_price_returns_or_changes_side() {
+        let mut o = StopOrder { stop: 3_800_000, take: 4_400_000, confirm: 3, ..order() };
+        assert_eq!(feed(&mut o, &[1, 1, P, 1, 1, 9_000_000, 9_000_000, 1, 1]), 0);
+        assert_eq!((o.hits, o.reason), (2, STOP));
+        assert_eq!(feed(&mut o, &[P]), 0);
+        assert_eq!((o.hits, o.reason), (0, 0));
+        let mut once = StopOrder { stop: 3_800_000, confirm: 1, ..order() };
+        assert_eq!(feed(&mut once, &[1]), 1);
+    }
+
+    #[test]
+    fn runs_closer_together_than_the_interval_count_once() {
+        let mut o = StopOrder { stop: 3_800_000, ..order() };
+        for slot in [10, 11, 19] {
+            step(&mut o, 1, false, 0, slot).unwrap();
+        }
+        assert_eq!((o.status, o.hits, o.ticks), (ARMED, 1, 1));
+        step(&mut o, 1, false, 0, 20).unwrap();
+        assert_eq!(o.status, FIRED);
+    }
+
+    #[test]
+    fn a_fall_past_both_stop_and_trail_keeps_the_lower_floor() {
+        let mut o = StopOrder { stop: 2_000_000, trail_bps: 500, ..order() };
+        feed(&mut o, &[1_000_000; 2]);
+        assert_eq!((o.reason, o.min_out), (STOP, 1_600_000));
+    }
+
+    #[test]
+    fn it_expires_on_time_or_when_the_curve_closes_even_across_a_trigger() {
+        for (complete, now) in [(false, 1_000), (true, 0)] {
+            let mut o = StopOrder { stop: 3_800_000, confirm: 1, ..order() };
+            step(&mut o, 0, complete, now, 10).unwrap();
+            assert_eq!((o.status, o.reason, o.min_out), (EXPIRED, 0, 0));
+        }
+    }
+
+    #[test]
+    fn floors_and_large_numbers() {
+        let o = StopOrder { stop: P, ..order() };
+        assert_eq!(min_out(&o, STOP, 0), Some(4_000_000));
+        assert_eq!(min_out(&o, STOP, 5_000), Some(2_000_000));
+        assert_eq!(min_out(&o, STOP, 10_001), None);
+        assert_eq!(min_out(&o, 0, 0), None);
+        // nothing is not a floor
+        assert_eq!(min_out(&StopOrder { stop: 1, amount: 1, ..order() }, STOP, 0), None);
+        // amount x price passes u64 here, and the answer still fits
+        assert_eq!(min_out(&StopOrder { stop: P, amount: u64::MAX, ..order() }, STOP, 0), Some(73_786_976_294_838));
+        assert_eq!(min_out(&StopOrder { stop: u64::MAX, amount: u64::MAX, ..order() }, STOP, 0), None);
+        // numbers that do not fit store nothing as fired
+        let mut huge = StopOrder { take: u64::MAX, amount: u64::MAX, confirm: 1, ..order() };
+        assert_eq!(step(&mut huge, u64::MAX, false, 0, 10), None);
+        assert_eq!(huge.status, ARMED);
+    }
+}

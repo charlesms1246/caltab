@@ -137,8 +137,7 @@ async function refused(label: string, from: any, payer: KeyPairSigner, ixs: Inst
   if (!ok) { console.log((sim.logs ?? []).join("\n")); process.exitCode = 1; }
 }
 const trade = async (side: "buy" | "sell", tokens: number, label: string) => {
-  const row: any = { id: "x", market: "PULSE", side, units: String(tokens), limitSol: side === "buy" ? "0.00000005" : "0.000000000000000001", wallet: owner.address };
-  if (side === "sell") row.limitSol = "0.0000000001";
+  const row: any = { id: "x", market: "PULSE", side, units: String(tokens), limitSol: side === "buy" ? "0.00000001" : "0.0000000001", wallet: owner.address };
   return send(label, rpc, owner, [await createTokenAccountIdempotent(owner.address, mint, TOKEN), { ...(await curveInstruction(row, pump)), accounts: (await curveInstruction(row, pump)).accounts!.map((a) => (a.address === owner.address ? signs(owner, true) : a)) } as Instruction]);
 };
 
@@ -195,15 +194,17 @@ const [scenario, arg] = process.argv.slice(2);
 const spentFrom = [await balance(owner.address), await balance(stranger.address)];
 // PULSE has only about 480,000 coins left before its curve closes for good, so our own trades must stay small. That
 // moves the price about 0.25%, and the triggers here are set tighter than that.
-const COINS = 50_000n * 1_000_000n;
+const COINS = 20_000n * 1_000_000n;
 const MOVE = 350_000;
-const LEFT = 420_000n * 1_000_000n;
+const LEFT = 400_000n * 1_000_000n;
 if ((await account(rpc, curve))!.data.readBigUInt64LE(24) < LEFT) throw new Error("too few coins left on the curve to buy safely");
 const off = (price: bigint, bps: bigint) => (price * (10_000n + bps)) / 10_000n;
 console.log(`${scenario} | ${new Date().toISOString()} | price ${(await market()).price}, the rollup reads ${(await market(er)).price}`);
 
+if (scenario !== "show" && ((await coins(ownerAta)) ?? 0n) < COINS + 1n) await trade("buy", 21_000, "buy the coins to protect");
+
 if (scenario === "stop") {
-  await trade("buy", MOVE, "buy the coins we will sell");
+  await trade("buy", MOVE, "buy the coins that will push the price down");
   const now = (await market()).price;
   const k = await arm({ amount: COINS, stop: off(now, -15n) });
   await pace(k);
@@ -224,7 +225,7 @@ if (scenario === "stop") {
   await refused("sell a second time", rpc, stranger, [await sellIx(k)], /WrongStatus/);
   await history(k);
 } else if (scenario === "floor") {
-  await trade("buy", MOVE, "buy the coins we will sell");
+  await trade("buy", MOVE, "buy the coins that will push the price down");
   const now = (await market()).price;
   const k = await arm({ amount: COINS, stop: off(now, -15n), floor: 0 });
   await trade("sell", MOVE, "our own sale, to push the price down");
@@ -245,7 +246,7 @@ if (scenario === "stop") {
   await history(k);
 } else if (scenario === "cancel") {
   const before = await coins(ownerAta);
-  const k = await arm({ amount: 50_000_000_000n, stop: ((await market()).price * 70n) / 100n });
+  const k = await arm({ amount: COINS, stop: ((await market()).price * 70n) / 100n });
   // one unit from outside must not be able to block the way out
   await send("a stray coin sent into the vault", rpc, owner, [{ programAddress: TOKEN, accounts: [w(ownerAta), w(k.vaultAta), signs(owner)], data: Buffer.concat([Uint8Array.of(3), u64(1n)]) } as Instruction]);
   await send("cancel", er, owner, [cancelIx(k)]);
@@ -260,11 +261,11 @@ if (scenario === "stop") {
 } else if (scenario === "escape") {
   const before = await coins(ownerAta);
   const stop = ((await market()).price * 70n) / 100n;
-  const a = await arm({ amount: 10_000_000_000n, stop }, false);
+  const a = await arm({ amount: COINS, stop }, false);
   await send("owner refund of an order that never left Solana", rpc, owner, [refundIx(a, true)]);
   check("refunded", (await read(rpc, a.order))!.status === "REFUNDED");
   await refused("delegate after that", rpc, owner, [await delegateIx(a)], /WrongStatus/);
-  const b = await arm({ amount: 10_000_000_000n, stop });
+  const b = await arm({ amount: COINS, stop });
   await send("owner refund while the rollup holds the order", rpc, owner, [refundIx(b, true)]);
   check("every coin is back", (await coins(ownerAta)) === before);
   await send("cancel what is left in the rollup", er, owner, [cancelIx(b)]);
@@ -285,7 +286,7 @@ if (scenario === "stop") {
   await history(k);
 } else if (scenario === "expiry") {
   const before = await coins(ownerAta);
-  const k = await arm({ amount: 10_000_000_000n, stop: ((await market()).price * 70n) / 100n, seconds: 25 });
+  const k = await arm({ amount: COINS, stop: ((await market()).price * 70n) / 100n, seconds: 25 });
   await follow(k, Date.now(), ["REFUNDED"], 60_000);
   check("every coin is back", (await coins(ownerAta)) === before);
   await history(k);
