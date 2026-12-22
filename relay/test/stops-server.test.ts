@@ -189,6 +189,7 @@ test("the page warns that the coins leave the wallet, names the least SOL, and l
   assert.match(text, /two transactions[\s\S]*One large trade[\s\S]*stay unsold/);
   assert.doesNotMatch(text, /guaranteed|zero cost|free of charge/i);
   assert.match(headers.get("content-security-policy")!, /script-src 'self'.*frame-ancestors 'none'/);
+  assert.match(text, /If this line stays, reload the page/); // the script replaces it; without the script there is no button
   const script = await w.call("/stop.js");
   assert.equal(script.status, 200);
   assert.doesNotMatch(script.text, /\bBuffer\b/);

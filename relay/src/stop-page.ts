@@ -12,7 +12,7 @@ export const stopPage = (s: { id: string; coin: string; words: string; say: stri
 <p>${esc(s.words)}</p>
 <p id="say" role="status"><strong>${esc(s.say)}</strong></p>
 <svg id="chart" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Price since this page opened, with the prices that sell" hidden></svg>
-<p id="live">Reading the price…</p>
+<p id="live">Reading the price… If this line stays, reload the page.</p>
 <table><tbody id="facts">
 ${s.facts.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("\n")}
 </tbody></table>
