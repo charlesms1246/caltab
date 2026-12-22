@@ -40,7 +40,7 @@ const STOPS = [
   new RegExp(`^trail ${COINS} (?<trail>${NUM}) ?%${LASTS}$`),
   new RegExp(`^bracket ${COINS} - ?(?<fall>${NUM}) ?% \\+ ?(?<rise>${NUM}) ?%${LASTS}$`),
 ];
-export const STOP_EXAMPLES = '"sell PULSE if -5%", "sell PULSE if +20%", "trail PULSE 15%" or "bracket PULSE -5% +20%"';
+export const STOP_EXAMPLES = '"sell PULSE if -5%" or "trail PULSE 15%"; for a coin with room to rise, "sell COIN if +20%" or "bracket COIN -5% +20%"';
 const FIRST = ["SOL", "BTC", "ETH", "GOLD", "SPY", "EURUSD"];
 
 const num = (s: string) => Number(s.replaceAll(",", ""));
