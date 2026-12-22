@@ -12,5 +12,6 @@ relay/testvenue/target/
 relay/public/
 /guard/target/
 /mandate/target/
+/stops/target/
 __pycache__/
 !.env.example
