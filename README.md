@@ -61,7 +61,36 @@ Before a buy, the review page also says, in plain words, what CoinGecko knows ab
 
 **From your AI:** make a token under Settings → Tokens, then add the connector `https://caltab.charlesms.dev/mcp` (Claude Desktop, Cursor: header `Authorization: Bearer <token>`; claude.ai custom connector: `https://caltab.charlesms.dev/mcp/<token>`, keep that address private). It can read your holdings, prices and the "Before you buy" check, and draft a buy or sell as a pending order: it can never sign or send, and drafts are capped at $100 each and 20 a day.
 
-A calendar RSVP never trades, and nothing moves until you sign.
+A calendar RSVP never trades, and nothing moves until you sign. A stop is the one order that acts later: you sign it once, and it holds those coins in a program until it sells or you take them back.
+
+## New for Blitz v11 (from 2026-12-15): stops for pump.fun coins
+
+Pump.fun's program has no stop-loss. Caltab adds stop-loss, take-profit, trailing and bracket orders for coins on their pump.fun launch curve. **Devnet only, and unaudited.**
+
+1. You choose a coin you hold and sign once. The coins move into a program account that can only sell them for you or give them back to you.
+2. The order is delegated to a **MagicBlock Ephemeral Rollup**. A **Hydra crank** there reads the coin's own pump.fun curve again and again, with no server or bot holding your key.
+3. When your price is crossed, the rollup marks the order as fired and commits it back to Solana. A **Magic Action** then sells the coins on pump.fun, never below the least you accept.
+4. If that sale fails, anyone can try it again at the same minimum. Only you can lower the minimum, and you can take your coins back at any time.
+
+**Where the price comes from:** the coin's own bonding-curve account, read inside the rollup. No outside price feed is used.
+
+| Part | Where |
+|---|---|
+| Solana program: arm, crank check, sell, cancel, refund | [`stops/`](stops/) |
+| Order building, live status, the stop's page, the watcher | [`relay/src/stops.ts`](relay/src/stops.ts), [`relay/src/stop-store.ts`](relay/src/stop-store.ts), [`relay/src/stop-page.ts`](relay/src/stop-page.ts) |
+| The Protect panel and the list of stops | [`web/components/dash/`](web/components/dash/) |
+| Stops written as sentences in the sheet, Notion and calendar | [`worker/src/intent.ts`](worker/src/intent.ts) |
+| A full run on devnet, including the attempts that must be refused | [`relay/scripts/stops-devnet.ts`](relay/scripts/stops-devnet.ts) |
+
+Program on devnet: [`3eicgWNjbwRwJiGAxVLNZSM24bE56XuUVyLSBhzoXes5`](https://explorer.solana.com/address/3eicgWNjbwRwJiGAxVLNZSM24bE56XuUVyLSBhzoXes5?cluster=devnet)
+
+**Limits**
+- Firing and selling are two separate transactions, so the price can move between them.
+- One large trade can trip a stop. Two checks in a row must cross your price before it fires, which helps but does not rule this out.
+- In a fast fall, your minimum can leave the coins unsold until you lower it or take them back.
+- A take-profit above the price where the coin leaves its launch curve can never be reached. Coins that have already left the curve are not supported.
+
+Buying and selling from a sheet, a calendar, Notion and the web was built before the event.
 
 ## How the CoinGecko API is used
 
