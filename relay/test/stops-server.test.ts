@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { address, generateKeyPairSigner, getAddressEncoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder, signBytes, type KeyPairSigner, type Transaction } from "@solana/kit";
+import { address, generateKeyPairSigner, getAddressEncoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getCompiledTransactionMessageEncoder, getTransactionDecoder, signBytes, type KeyPairSigner, type Transaction } from "@solana/kit";
 import { bondingCurve, CURVE, GLOBAL } from "../src/pump.ts";
 import { events } from "../src/db.ts";
 import { relay } from "../src/server.ts";
+import { stopSettings } from "../src/stop-store.ts";
 import { idOf, stopAccounts, writeOrder, type StopOrder } from "../src/stops.ts";
 
 const SOL = "So11111111111111111111111111111111111111112";
@@ -30,6 +33,7 @@ const curve = (sol: bigint, complete = 0): Account => {
   const data = Buffer.alloc(151);
   data.writeBigUInt64LE(1_000_000_000_000_000n, 8);
   data.writeBigUInt64LE(sol, 16);
+  data.writeBigUInt64LE(800_000_000_000_000n, 24); // coins still to be bought: the price can go up 25 times
   data[48] = complete;
   data.set(getAddressEncoder().encode(address(creator)), 49);
   return { owner: CURVE, data };
@@ -44,12 +48,14 @@ const tokens = (amount: bigint): Account => {
 function chain() {
   const accounts = new Map<string, Account>();
   const sent: string[] = [];
-  const net = { accounts, sent, reads: 0, down: false, refuses: false, landed: null as string | null, history: [] as [signature: string, log: string][] };
+  const net = { accounts, sent, reads: 0, down: false, refuses: false as unknown, silent: false, gate: null as Promise<void> | null, landed: null as string | null, history: [] as [signature: string, log: string][] };
   const value = (a: string) => {
     const x = accounts.get(a);
     return x ? { owner: x.owner, data: [x.data.toString("base64"), "base64"] } : null;
   };
   const answer = (make: () => unknown) => ({ send: async () => {
+    if (net.silent) return new Promise(() => {}); // takes the question and never answers
+    await net.gate;
     if (net.down) throw new Error("no answer");
     return make();
   } });
@@ -58,21 +64,21 @@ function chain() {
     getMultipleAccounts: (list: string[]) => answer(() => (net.reads++, { value: list.map(value) })),
     getLatestBlockhash: () => answer(() => ({ value: { blockhash: HASH, lastValidBlockHeight: 1n } })),
     getSignaturesForAddress: () => answer(() => net.history.map(([signature]) => ({ signature, err: null }))),
-    simulateTransaction: () => answer(() => ({ value: { err: net.refuses ? "no" : null } })),
+    simulateTransaction: () => answer(() => ({ value: { err: net.refuses || null } })),
     sendTransaction: (wire: string) => answer(() => (sent.push(wire), SIG)),
     getTransaction: (sig: string) => answer(() => net.history.some(([x]) => x === sig) ? { meta: { logMessages: [net.history.find(([x]) => x === sig)![1]] } } : net.landed && { transaction: [net.landed, "base64"], meta: { err: null } }),
   } as never;
   return { ...{ net }, rpc };
 }
 
-async function start(more: { feeKey?: KeyPairSigner; off?: boolean } = {}) {
+async function start(more: { feeKey?: KeyPairSigner; off?: boolean; db?: string; home?: string } = {}) {
   const base = chain();
   const er = chain();
   const at = await stopAccounts(file, owner.address, id, { mint, tokenProgram });
   const global = Buffer.alloc(1088);
   base.net.accounts.set(GLOBAL, { owner: CURVE, data: global }).set(curveKey, curve(4_000_000_000n)).set(at.ownerTokens, tokens(500_000_000_000n));
   er.net.accounts.set(curveKey, curve(4_000_000_000n));
-  const server = relay(token, async () => ({ markets: [] }), { pump, rpc: base.rpc, spotOnly: true, workerToken: worker, publicUrl: "https://relay.example", linkSecret: "l".repeat(32), ...(!more.off && { stops: file, stopsEr: er.rpc, stopFeeKey: more.feeKey ?? null }) }).listen(0);
+  const server = relay(token, async () => ({ markets: [] }), { pump, rpc: base.rpc, spotOnly: true, workerToken: worker, publicUrl: "https://relay.example", linkSecret: "l".repeat(32), ...(more.db && { db: more.db }), home: more.home ?? "", ...(!more.off && { stops: file, stopsEr: er.rpc, stopFeeKey: more.feeKey ?? null }) }).listen(0);
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const call = async (path: string, method = "GET", body?: unknown, who = owner.address as string) => {
     const res = await fetch(url + path, { method, headers: { authorization: `Bearer ${worker}`, "x-tenant": who }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -320,12 +326,12 @@ test("the fee key pushes an unsold sale after 8 seconds, as payer only; without 
   assert.deepEqual([message.staticAccounts[0], message.header.numSignerAccounts], [feeKey.address, 1]);
   await later(() => w.server.stops!.watch(), 15_000);
   assert.equal(w.base.sent.length, 1); // not again so soon
-  w.base.refuses = true;
+  w.base.refuses = { InstructionError: [1, { Custom: 6012 }] };
   await later(async () => {
     await w.server.stops!.watch();
     const { body } = await go("/state");
     assert.deepEqual(body.actions, ["sell", "floor", "refund"]);
-    assert.match(body.say, /paying less than the least you accept/);
+    assert.match(body.say, /is paying less than the least you accept/);
     assert.equal((await go("/tx", { action: "floor", floorPct: 60 })).status, 400);
     assert.equal((await go("/tx", { action: "floor", floorPct: 40 })).body.send, "base");
     assert.equal((await go("/tx", { action: "sell" })).status, 200);
@@ -364,5 +370,251 @@ test("a chain that does not answer breaks neither the watcher nor the page", asy
     await w.server.stops!.watch();
     assert.deepEqual([(await go("/state")).status, (await go("")).status, (await w.call("/v1/stops")).status], [200, 200, 200]);
   }, 40_000);
+  w.server.close();
+});
+
+const GONE = 200_000; // past the time an offered arm can still land
+
+test("an edit that was being saved while the old terms went to a wallet does not replace them", async () => {
+  const w = await start();
+  const { go } = await w.page();
+  let open = () => {};
+  w.base.gate = new Promise((r) => (open = r));
+  const edit = w.put({ stopPct: 10 }); // waits on its reads
+  await new Promise((r) => setTimeout(r, 100));
+  w.base.gate = null; // the page's own reads go through
+  assert.equal((await go("/tx", { action: "arm" })).status, 200);
+  open();
+  const refused = await edit;
+  assert.deepEqual([refused.status, refused.body.error], [409, "this stop changed while it was being saved; try again"]);
+  w.onRollup();
+  await later(() => w.server.stops!.watch(), 3_000);
+  const { body } = await go("/state");
+  assert.deepEqual([body.status, body.stop], ["armed", 3.8e-9]);
+  w.server.close();
+});
+
+test("an open page finds an order the relay never knew was offered", async () => {
+  const w = await start();
+  const { go } = await w.page();
+  w.onRollup();
+  assert.equal((await go("/state")).body.status, "armed");
+  w.server.close();
+});
+
+test("a draft that was offered is never dropped on a failed check", async () => {
+  const w = await start();
+  const { go } = await w.page();
+  await go("/tx", { action: "arm" });
+  w.onRollup(); // it landed, and then the network stopped answering
+  const tried = async () => {
+    assert.equal((await w.call(`/v1/stops/${id}`, "DELETE")).status, 503);
+    assert.equal((await w.put({ stopPct: 10 })).status, 503);
+    const { removed, kept } = await w.server.stops!.clear(owner.address);
+    assert.deepEqual([removed, kept.map((k) => k.id)], [0, [id]]);
+  };
+  w.base.down = w.er.down = true;
+  await later(tried, GONE);
+  w.base.down = false; // Solana says the rollup has it, and the rollup is silent: still not a draft we may drop
+  await later(tried, GONE);
+  w.er.down = false;
+  await later(async () => {
+    assert.match((await w.call(`/v1/stops/${id}`, "DELETE")).body.error, /armed: cancel it/);
+    assert.match((await w.server.stops!.clear(owner.address)).kept[0].why, /may hold your coins/);
+  }, GONE);
+  w.server.close();
+});
+
+test("an offered draft that never landed can go once the network says so", async () => {
+  const w = await start();
+  const { go } = await w.page();
+  await go("/tx", { action: "arm" });
+  await later(async () => assert.deepEqual(await w.server.stops!.clear(owner.address), { removed: 1, kept: [] }), GONE);
+  w.server.close();
+});
+
+test("the fee key never pays to open a token account: that is left to the owner's button", async () => {
+  const w = await start({ feeKey: await generateKeyPairSigner() });
+  const { go } = await w.page();
+  await go("/tx", { action: "arm" });
+  w.onRollup();
+  w.onBase({ status: 3 });
+  const mine = w.base.accounts.get(w.at.ownerTokens)!;
+  w.base.accounts.delete(w.at.ownerTokens);
+  await later(() => w.server.stops!.watch(), 3_000);
+  await later(async () => {
+    await w.server.stops!.watch();
+    const { body } = await go("/state");
+    assert.match(body.say, /account for this coin is closed/);
+    assert.deepEqual(body.actions, ["refund"]);
+    assert.equal((await go("/tx", { action: "refund" })).status, 200);
+  }, 13_000);
+  assert.deepEqual(w.base.sent, []);
+  w.base.accounts.set(w.at.ownerTokens, mine);
+  await later(() => w.server.stops!.watch(), 60_000);
+  assert.equal(w.base.sent.length, 1);
+  const m = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(w.base.sent[0])).messageBytes) as any;
+  assert.deepEqual(m.instructions.map((i: any) => m.staticAccounts[i.programAddressIndex]), [file.programId]);
+  w.server.close();
+});
+
+test("a network that takes a call and never answers holds up neither the watcher nor the page", async () => {
+  const w = await start({ feeKey: await generateKeyPairSigner() });
+  const { go } = await w.page();
+  await go("/tx", { action: "arm" });
+  w.onRollup();
+  w.onBase({ status: 1, reason: 1 });
+  await later(() => w.server.stops!.watch(), 3_000);
+  w.base.silent = w.er.silent = true;
+  const from = performance.now();
+  await later(async () => {
+    const [, state] = await Promise.all([w.server.stops!.watch(), go("/state")]);
+    assert.equal(state.status, 200);
+  }, 15_000);
+  assert.ok(performance.now() - from < 25_000);
+  w.server.close();
+});
+
+test("a missing or bad setting is one line in the log and leaves its part off", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "stops-"));
+  const at = (name: string, text: string) => (writeFileSync(join(dir, name), text), join(dir, name));
+  const good = at("good.json", JSON.stringify(file));
+  const pair = (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair;
+  const secret = Buffer.from((await crypto.subtle.exportKey("jwk", pair.privateKey)).d!, "base64url");
+  const key = JSON.stringify([...secret, ...new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))]);
+  const run = async (env: Record<string, string>) => {
+    const lines: string[] = [];
+    const { stops, stopFeeKey } = await stopSettings(env, (l) => lines.push(l));
+    for (const l of lines) assert.ok(!l.includes("\n") && !l.includes("12345"), l);
+    return [Boolean(stops), Boolean(stopFeeKey), lines.length];
+  };
+  assert.deepEqual(await run({}), [false, false, 0]);
+  assert.deepEqual(await run({ STOPS_FILE: "" }), [false, false, 0]);
+  for (const bad of [join(dir, "none.json"), at("a.json", "12345 oops"), at("b.json", "{}"), at("c.json", JSON.stringify({ ...file, er: "x" }))]) assert.deepEqual(await run({ STOPS_FILE: bad }), [false, false, 1]);
+  assert.deepEqual(await run({ STOPS_FILE: good, STOP_FEE_KEY: key }), [true, true, 0]);
+  assert.deepEqual(await run({ STOPS_FILE: good, STOP_FEE_KEY_FILE: at("key.json", key) }), [true, true, 0]);
+  for (const bad of ["12345 oops", "[12345]", "[1,2,3]", "{}"]) assert.deepEqual(await run({ STOPS_FILE: good, STOP_FEE_KEY: bad }), [true, false, 1]);
+  assert.deepEqual(await run({ STOPS_FILE: good, STOP_FEE_KEY_FILE: dir }), [true, false, 1]);
+  rmSync(dir, { recursive: true });
+});
+
+test("a stop that could be armed but never sold is refused, with what would work", async () => {
+  const w = await start();
+  const fees = w.base.accounts.get(GLOBAL)!.data;
+  fees.writeBigUInt64LE(95n, 105);
+  fees.writeBigUInt64LE(5n, 154);
+  // almost sold out: buying the last coins lifts the price by 0.41%
+  const nearly = curve(1_147_691_571n);
+  nearly.data.writeBigUInt64LE(280_477_317_853_082n, 8);
+  nearly.data.writeBigUInt64LE(577_317_853_082n, 24);
+  w.base.accounts.set(curveKey, nearly).set(w.at.ownerTokens, tokens(200_000_000_000_000n));
+  const no = async (body: object, why: RegExp) => {
+    const r = await w.put(body);
+    assert.equal(r.status, 400, r.text);
+    assert.match(r.body.error, why);
+  };
+  await no({ takePct: 20 }, /leaves its launch curve before.*A rise of 0\.41% or less would work/);
+  assert.equal((await w.put({ takePct: 0.41 })).status, 200);
+  await no({ units: 84_000_000 }, /would not go through\. To make it work, accept 24% less, or sell [\d,]+ PULSE or fewer/);
+  assert.equal((await w.put({ units: 84_000_000, floorPct: 24 })).status, 200);
+  const most = Number((await w.put({ units: 84_000_000 })).body.error.match(/sell ([\d,]+)/)[1].replaceAll(",", ""));
+  assert.equal((await w.put({ units: most })).status, 200);
+  await no({ units: Math.round(most * 1.01) }, /or fewer/);
+  await no({ floorPct: 0 }, /accept 2% less/); // the fee alone is 1%
+  // and once more before arming, since the curve moves
+  const { go } = await w.page({ takePct: 0.41 });
+  nearly.data.writeBigUInt64LE(100_000_000_000n, 24);
+  assert.match((await go("/tx", { action: "arm" })).body.error, /leaves its launch curve before/);
+  // coins whose sale needs what the program does not pass
+  for (const byte of [81, 82, 83, 114]) {
+    nearly.data[byte] = 1;
+    await no({ stopPct: 6 }, /special kind of launch curve/);
+    nearly.data[byte] = 0;
+  }
+  w.server.close();
+});
+
+test("a home wallet's stops stay its own after a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "stops-"));
+  const more = { db: join(dir, "rows.db"), home: owner.address };
+  const first = await start(more);
+  const { go } = await first.page();
+  await go("/tx", { action: "arm" });
+  first.server.close();
+  const w = await start(more);
+  assert.deepEqual((await w.call("/v1/stops")).body.stops.map((s: any) => [s.id, s.status]), [[id, "draft"]]);
+  w.onRollup();
+  await later(() => w.server.stops!.watch(), 3_000);
+  assert.equal((await w.call("/v1/stops")).body.stops[0].status, "armed");
+  assert.deepEqual((await w.server.stops!.clear(owner.address)).kept.map((k) => k.id), [id]);
+  w.server.close();
+  rmSync(dir, { recursive: true });
+});
+
+test("a stop stored for the home wallet before it had a name is followed after the move", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "stops-"));
+  const db = join(dir, "rows.db");
+  const first = await start({ db });
+  const made = await first.server.stops!.put("", id, { wallet: owner.address, coin: "PULSE", units: 100_000, stopPct: 5 }, null);
+  const k = new URL(made.link).searchParams.get("k")!;
+  first.server.close();
+  const w = await start({ db, home: owner.address });
+  w.onRollup();
+  const page = await w.call(`/stop/${id}/state?k=${k}`);
+  assert.deepEqual([page.status, page.body.status], [200, "armed"]); // its old link still opens it
+  assert.equal((await w.call("/v1/stops")).body.stops[0].status, "armed");
+  w.server.close();
+  rmSync(dir, { recursive: true });
+});
+
+test("a landed transaction counts when a wallet put its own checks around our part", async () => {
+  const w = await start();
+  const { go } = await w.page();
+  const { body } = await go("/tx", { action: "arm" });
+  const wire = Buffer.from(body.transaction, "base64");
+  const m = getCompiledTransactionMessageDecoder().decode(wire.subarray(65)) as any;
+  const extra = (change: (i: any[]) => any[]) => Buffer.concat([wire.subarray(0, 65), Buffer.from(getCompiledTransactionMessageEncoder().encode({ ...m, instructions: change(m.instructions) }))]).toString("base64");
+  w.base.landed = extra((i) => [...i, { programAddressIndex: i[0].programAddressIndex, accountIndices: [0], data: new Uint8Array([9]) }]);
+  assert.deepEqual((await go("/send", { action: "arm", signature: SIG })).body, { signature: SIG, confirmed: true });
+  assert.equal((await go("/send", { action: "arm", transaction: await signed(w.base.landed!, owner) })).status, 400); // never sent by us
+  w.base.landed = extra((i) => i.slice(0, 1)); // nothing of ours in it
+  assert.equal((await go("/send", { action: "arm", signature: SIG })).status, 400);
+  w.server.close();
+});
+
+test("a sale refused in its test run is blamed on the price only when the price was the reason", async () => {
+  const w = await start();
+  const { go } = await w.page();
+  await go("/tx", { action: "arm" });
+  w.onRollup();
+  w.onBase({ status: 1, reason: 1 });
+  await later(() => w.server.stops!.watch(), 3_000);
+  await later(async () => {
+    const { body } = await go("/tx", { action: "sell" });
+    const transaction = await signed(body.transaction, owner);
+    for (const [err, why] of [["AccountNotFound", /test run/], [{ InstructionError: [1, { Custom: 6002 }] }, /test run/], [{ InstructionError: [1n, { Custom: 6012n }] }, /pay less than the least/]] as const) {
+      w.base.refuses = err;
+      assert.match((await go("/send", { action: "sell", transaction })).body.error, why);
+    }
+  }, 13_000);
+  w.server.close();
+});
+
+test("ten minutes after its end a fired order is no longer sold: the coins go home", async () => {
+  const w = await start({ feeKey: await generateKeyPairSigner() });
+  const { go } = await w.page();
+  await go("/tx", { action: "arm" });
+  w.onRollup();
+  w.onBase({ status: 1, reason: 1, expiry: BigInt(Math.floor(Date.now() / 1000) - 590) });
+  await later(() => w.server.stops!.watch(), 3_000);
+  await later(async () => assert.deepEqual((await go("/state")).body.actions, []), 4_000);
+  await later(async () => {
+    await w.server.stops!.watch();
+    const { body } = await go("/state");
+    assert.deepEqual(body.actions, ["refund"]);
+    assert.match(body.say, /not sold before the time ran out/);
+  }, 20_000);
+  const m = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(w.base.sent[0])).messageBytes) as any;
+  assert.deepEqual([w.base.sent.length, m.instructions.length], [1, 1]); // a sale has a compute limit in front
   w.server.close();
 });

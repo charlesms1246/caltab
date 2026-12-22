@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
-import { address, createKeyPairSignerFromBytes, getBase64Encoder, getCompiledTransactionMessageDecoder, getSignatureFromTransaction, getTransactionDecoder, type Address, type KeyPairSigner, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
+import { address, getBase64Encoder, getCompiledTransactionMessageDecoder, getSignatureFromTransaction, getTransactionDecoder, type Address, type KeyPairSigner, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
 import { MEMO_PROGRAM_ADDRESS as MEMO } from "@solana-program/memo";
 import { fetchSysvarClock } from "@solana/sysvars";
 import { fetchMaybeNonce, getNonceSize } from "@solana-program/system";
@@ -41,7 +41,7 @@ import { mintMarkets, pumpMarkets } from "./pump-market.ts";
 import { holdings } from "./holdings.ts";
 import { tokenCheck } from "./check.ts";
 import { poolPrice } from "./pump-read.ts";
-import { stopStore } from "./stop-store.ts";
+import { stopSettings, stopStore } from "./stop-store.ts";
 import { stopPage } from "./stop-page.ts";
 import type { StopsFile } from "./stops.ts";
 
@@ -584,7 +584,7 @@ export function relay(
       store.prepare(`DELETE FROM ${table} WHERE tenant = ?`).run(tenant);
     settings.retire(tenant);
     if (stopOrders) {
-      const done = stopOrders.clear(tenant);
+      const done = await stopOrders.clear(tenant);
       removed += done.removed;
       kept.push(...done.kept);
     }
@@ -793,11 +793,11 @@ export function relay(
       const body = await json(req);
       const said = body?.surface ?? as;
       if (said !== undefined && said !== as && !SURFACES.includes(said)) throw new RowError(400, `surface is one of ${SURFACES.join(", ")}`);
-      return theStops().put(tenant === home ? "" : tenant, stop[1], body, said ?? null);
+      return theStops().put(tenant, stop[1], body, said ?? null);
     }
-    if (stop && method === "DELETE") return theStops().delete(tenant === home ? "" : tenant, stop[1]);
+    if (stop && method === "DELETE") return theStops().delete(tenant, stop[1]);
     if (method !== "GET") throw new RowError(405, "method not allowed");
-    if (url.pathname === "/v1/stops") return theStops().list(tenant === home ? "" : tenant);
+    if (url.pathname === "/v1/stops") return theStops().list(tenant);
     if (url.pathname === "/v1/ics") return { url: ics.url, note: ics.note };
     if (url.pathname === "/v1/rows") return { rows: rows.list(byAgent) };
     if (url.pathname === "/v1/policy") return rows.policy();
@@ -1166,10 +1166,8 @@ if (import.meta.main) {
         ask: keeperClient(KEEPER_URL, KEEPER_TOKEN, Boolean(process.env.K_SERVICE) && KEEPER_URL.startsWith("https://")),
       }
     : null;
-  const stopFeeKey = process.env.STOP_FEE_KEY_FILE ? await createKeyPairSignerFromBytes(Uint8Array.from(JSON.parse(readFileSync(process.env.STOP_FEE_KEY_FILE, "utf8")))) : null;
   const server = relay(process.env.RELAY_TOKEN ?? "", phoenix, {
-    stops: process.env.STOPS_FILE ? JSON.parse(readFileSync(process.env.STOPS_FILE, "utf8")) : null,
-    stopFeeKey,
+    ...(await stopSettings(process.env)),
     agent,
     bonded,
     linkSecret,

@@ -1,13 +1,14 @@
 // Stop orders: drafts kept here, everything after arming read from the chain. The relay holds no coins and signs
 // nothing for an owner; its optional fee key can only push a sale that has already fired, on the order's own terms.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { address, getBase64Encoder, getBase64EncodedWireTransaction, getTransactionDecoder, partiallySignTransaction, type Base64EncodedWireTransaction, type KeyPairSigner, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
+import { address, createKeyPairSignerFromBytes, getAddressDecoder, getBase64Encoder, getBase64EncodedWireTransaction, getCompiledTransactionMessageDecoder, getTransactionDecoder, partiallySignTransaction, type Base64EncodedWireTransaction, type KeyPairSigner, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
 import { logEvent } from "./db.ts";
-import { signedWithBudget, sameWithBudget } from "./order.ts";
+import { signedWithBudget } from "./order.ts";
 import { plain } from "./plain.ts";
 import { CURVE, scale, type PumpVenue } from "./pump.ts";
-import { liveCoin, poolPrice } from "./pump-read.ts";
+import { poolInfo, poolPrice } from "./pump-read.ts";
 import { money } from "./pump-review.ts";
 import { RowError } from "./rows.ts";
 import { sendIfSimulates } from "./send.ts";
@@ -25,7 +26,7 @@ export type Stop = {
   asked: string; stopPct?: number; takePct?: number; status: Status; reason: string | null; armedPrice: string; high: string; firedPrice: string; minOut: string; proceeds: string; ticks: number;
   expiry: number | null; tx: { arm: string | null; fire: string | null; sell: string | null; refund: string | null }; surface: string | null; savedAt: number; changedAt: number; offeredUntil?: number;
 };
-type Live = { at: number; reading: Promise<void> | null; baseAt: number; price: number | null; ticks: number; settled: boolean; tries: number; sellAt: number; note: string; quietSince: number | null; tickAt: number; unstarted: boolean };
+type Live = { at: number; readAt: number; reading: Promise<void> | null; baseAt: number; price: number | null; ticks: number; settled: boolean; tries: number; sellAt: number; note: string; quietSince: number | null; tickAt: number; unstarted: boolean };
 
 const FIELDS = ["wallet", "coin", "units", "all", "stopPct", "takePct", "stopUsd", "takeUsd", "trailPct", "floorPct", "hours", "surface"];
 // what the stop program can hold: the classic token program only
@@ -44,22 +45,72 @@ const QUIET_MS = 15_000;
 const STUCK_MS = 60_000;
 const MAX_FLOOR_PCT = 50;
 const OPEN_MAX = 20;
+// one call to a network that never answers must not hold up the watcher or a page
+const CALL_MS = 8_000;
+// the program stops selling this long after the order's end; from then on the coins go back
+const LATE_MS = 600_000;
 const RANK: Record<Status, number> = { draft: 0, armed: 1, fired: 2, cancelled: 2, expired: 2, sold: 3, refunded: 3 };
 const amountText = (raw: string) => (Number(raw) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 6 });
+
+const within = <T>(work: Promise<T>, signal: AbortSignal) => Promise.race([work, new Promise<never>((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }))]);
+// every call ends, whether or not the network does
+const bounded = (chain: Chain) =>
+  new Proxy(chain, {
+    get: (all: any, method) => (...asked: unknown[]) => ({
+      send(options: { abortSignal?: AbortSignal } = {}) {
+        const abortSignal = options.abortSignal ?? AbortSignal.timeout(CALL_MS);
+        return within(all[method](...asked).send({ ...options, abortSignal }), abortSignal);
+      },
+    }),
+  }) as Chain;
+
+// pump.fun's "too little SOL received" and this program's own floor; any other refusal has nothing to do with the price
+const tooLittle = (err: unknown) => [6003, 6012].includes(Number((err as any)?.InstructionError?.[1]?.Custom));
+
+/** The two optional settings. A bad one leaves its part off and says so, without a word of what is in it. */
+export async function stopSettings(env: NodeJS.ProcessEnv, log: (line: string) => void = console.error) {
+  const attempt = async <T>(what: string, work: () => T | Promise<T>): Promise<T | null> => {
+    try {
+      return await work();
+    } catch (e) {
+      log(`${what} (${(e as { code?: string }).code ?? (e as Error).name})`);
+      return null;
+    }
+  };
+  const stops = env.STOPS_FILE ? await attempt("stops are off: STOPS_FILE can't be used", () => {
+    const f: StopsFile = JSON.parse(readFileSync(env.STOPS_FILE!, "utf8"));
+    for (const a of [f.programId, f.delegationProgram, f.validator]) address(a);
+    new URL(f.er);
+    return f;
+  }) : null;
+  const stopFeeKey = stops && (env.STOP_FEE_KEY || env.STOP_FEE_KEY_FILE)
+    ? await attempt("the stop fee key is off: it can't be used", () => createKeyPairSignerFromBytes(Uint8Array.from(JSON.parse(env.STOP_FEE_KEY || readFileSync(env.STOP_FEE_KEY_FILE!, "utf8")))))
+    : null;
+  return { stops, stopFeeKey };
+}
 
 export type StopDeps = {
   db: DatabaseSync; linkSecret: string; publicUrl: string; home: string; file: StopsFile; pump: PumpVenue; rpc: Chain; er: Chain;
   solUsd: () => Promise<number | null>; feeKey?: KeyPairSigner | null; now?: () => number;
 };
 
-export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er, solUsd, feeKey = null, now = () => Date.now() }: StopDeps) {
-  const parse = (x: unknown): Stop => JSON.parse((x as { body: string }).body);
+export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc: anyRpc, er: anyEr, solUsd: anySolUsd, feeKey = null, now = () => Date.now() }: StopDeps) {
+  const [rpc, er] = [bounded(anyRpc), bounded(anyEr)];
+  const solUsd = () => within(anySolUsd(), AbortSignal.timeout(CALL_MS));
+  // the tenant is the column's: a row may have been moved to another since its body was written
+  const parse = (x: unknown): Stop => ({ ...JSON.parse((x as { body: string }).body), tenant: (x as { tenant: string }).tenant });
   const load = (tenant: string, id: string) => {
-    const hit = db.prepare("SELECT body FROM stops WHERE tenant = ? AND id = ?").get(tenant, id);
+    const hit = db.prepare("SELECT body, tenant FROM stops WHERE tenant = ? AND id = ?").get(tenant, id);
     return hit ? parse(hit) : null;
   };
   const write = (s: Stop) => void db.prepare("INSERT OR REPLACE INTO stops (id, body, tenant) VALUES (?, ?, ?)").run(s.id, JSON.stringify(s), s.tenant);
-  const of = (tenant: string) => db.prepare("SELECT body FROM stops WHERE tenant = ? ORDER BY rowid").all(tenant).map(parse);
+  // Changes the stored order, never an older copy of it: it may have been offered, priced again or removed meanwhile.
+  function save(s: Stop, change: Partial<Stop>) {
+    const kept = load(s.tenant, s.id);
+    if (kept) write(Object.assign(s, kept, change));
+  }
+  const same = (a: Stop | null, b: Stop | null) => JSON.stringify(a) === JSON.stringify(b);
+  const of = (tenant: string) => db.prepare("SELECT body, tenant FROM stops WHERE tenant = ? ORDER BY rowid").all(tenant).map(parse);
   // apart from a row's key, so neither opens the other
   const key = (s: Stop) => createHmac("sha256", linkSecret).update(`stop:${s.tenant && s.tenant !== home ? `${s.tenant}:` : ""}${s.id}`).digest("base64url");
   const listed = (mint: string) => pump.markets.find((m) => m.mint === mint);
@@ -68,7 +119,7 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
   const liveOf = (s: Stop) => {
     const name = `${s.tenant}:${s.id}`;
     let l = lives.get(name);
-    if (!l) lives.set(name, (l = { at: 0, reading: null, baseAt: 0, price: null, ticks: s.ticks, settled: false, tries: 0, sellAt: 0, note: "", quietSince: null, tickAt: now(), unstarted: false }));
+    if (!l) lives.set(name, (l = { at: 0, readAt: 0, reading: null, baseAt: 0, price: null, ticks: s.ticks, settled: false, tries: 0, sellAt: 0, note: "", quietSince: null, tickAt: now(), unstarted: false }));
     return l;
   };
   // what each page was given to sign, so what comes back can be held against it
@@ -104,23 +155,28 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
   // armed, but the rollup does not answer, never took the order, or has stopped checking the price
   const stuck = (s: Stop, l: Live) => s.status === "armed" && (l.settled || (l.quietSince !== null && now() - l.quietSince > QUIET_MS) || now() - l.tickAt > STUCK_MS);
 
+  // fired, never sold, and past the time the program still sells
+  const late = (s: Stop) => s.expiry !== null && now() >= s.expiry * 1000 + LATE_MS;
+
   /** What an owner can do with the order now. The program gives an owner the coins back at any point. */
   function actions(s: Stop, l: Live): Action[] {
     if (s.status === "draft") return ["arm"];
     if (s.status === "armed") return [...(l.settled ? [] : ["cancel" as const]), ...(stuck(s, l) ? ["refund" as const] : [])];
     // the program's own sale or refund goes first
     if (RANK[s.status] === 3 || now() - s.changedAt < SALE_MS) return [];
-    return s.status === "fired" && l.settled ? ["sell", "floor", "refund"] : ["refund"];
+    return s.status === "fired" && l.settled && !late(s) ? ["sell", "floor", "refund"] : ["refund"];
   }
 
   function say(s: Stop, l: Live) {
     if (s.status === "draft") return "Not armed yet. Nothing has moved: the coins are in your wallet.";
     if (stuck(s, l)) return "Armed, but the price is not being checked right now. You can get your coins back, or wait.";
     if (s.status === "armed") return "Armed. The program holds these coins and checks the price.";
+    const note = l.note && ` ${l.note}`;
+    if (s.status === "fired" && late(s)) return `The price reached your trigger, but the coins were not sold before the time ran out. They still have to come back to your wallet.${note}`;
     if (s.status === "fired") return `The price reached your trigger. ${now() - s.changedAt < SALE_MS ? "The sale is a second transaction, on its way." : `The coins are not sold yet. ${l.note || "The pool may be paying less than the least you accept."} You can try again, accept less, or take the coins back.`}`;
     if (s.status === "sold") return `Sold for ${plain(Number(s.proceeds) / 1e9)} SOL, paid to your wallet.`;
     if (s.status === "refunded") return "The coins are back in your wallet.";
-    return `${s.status === "cancelled" ? "Cancelled." : "Ended without a sale: the time ran out, or the coin finished its launch."} The coins still have to come back to your wallet, in a second transaction.`;
+    return `${s.status === "cancelled" ? "Cancelled." : "Ended without a sale: the time ran out, or the coin finished its launch."} The coins still have to come back to your wallet, in a second transaction.${note}`;
   }
 
   const sol = (p: string) => (p === "0" ? null : toSol(BigInt(p)));
@@ -161,12 +217,41 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     const found = await read(rpc, ownerTokens);
     return found && found.data.length >= 72 ? found.data.readBigUInt64LE(64) : 0n;
   }
-  // the coin as pump.fun has it now: its creator is named in every sale
-  async function coinNow(mint: string): Promise<StopCoin> {
+  // The coin as pump.fun has it now: its creator is named in every sale, and its reserves say what it can still do.
+  async function coinNow(mint: string): Promise<StopCoin & { sol: bigint; token: bigint; left: bigint }> {
     const market = listed(mint);
-    const live = market && (await liveCoin(rpc, mint));
-    if (!market || !live || live.complete) throw new RowError(409, "this coin has left its launch curve, so a stop can't sell it");
-    return { mint, tokenProgram: market.tokenProgram, creator: live.creator, feeRecipient: pump.feeRecipient, buyback: pump.buyback };
+    const c = market && (await read(rpc, market.pool));
+    if (!market || !c || c.owner !== CURVE || c.data.length < 81 || c.data[48] !== 0) throw new RowError(409, "this coin has left its launch curve, so a stop can't sell it");
+    // the program refuses these: their sales need accounts it does not pass, or do not pay SOL
+    if (c.data.subarray(81, 115).some(Boolean)) throw new RowError(400, "a stop can't sell this coin: it uses a special kind of launch curve");
+    const at = (n: number) => c.data.readBigUInt64LE(n);
+    return { mint, tokenProgram: market.tokenProgram, creator: getAddressDecoder().decode(c.data.subarray(49, 81)), feeRecipient: pump.feeRecipient, buyback: pump.buyback, token: at(8), sol: at(16), left: at(24) };
+  }
+
+  // Refuses what could be armed but not sold: a rise the coin can't make on its curve, or a sale that would bring
+  // less than its own floor. Each says what would work.
+  function sellable(name: string, c: { sol: bigint; token: bigint; left: bigint }, feeBps: number, t: ReturnType<typeof terms>, amount: bigint, floorBps: number) {
+    const p = curvePrice(c.sol, c.token);
+    const k = c.sol * c.token;
+    // the price once the last coin on the curve is bought, which is when the coin leaves it
+    const end = c.token - c.left;
+    const top = end > 0n ? (k * 10n ** 12n) / (end * end) : null;
+    if (t.take && top !== null && t.take >= top) {
+      const most = Number(((top - 1n - p) * 10_000n) / p) / 100;
+      throw new RowError(400, `${name} leaves its launch curve before its price gets that high, and a stop can't sell it after that. ${most >= 0.1 ? `A rise of ${plain(most)}% or less would work` : "Use a fall or a trailing drop instead"}`);
+    }
+    const fee = 1 - feeBps / 10_000;
+    // at the highest trigger the pool has the fewest coins, so a sale moves the price most
+    const price = triggers(t, p).reduce((x, y) => (y.price > x ? y.price : x), 0n);
+    const pool = Math.sqrt((Number(k) * 1e12) / Number(price));
+    const full = (coins: number) => (coins * Number(price)) / 1e12;
+    const brings = (coins: number) => full(coins) * (pool / (pool + coins)) * fee - 3; // each of pump.fun's fees is rounded up
+    const passes = (coins: number) => brings(coins) >= Number(leastOut(BigInt(coins), price, floorBps));
+    if (passes(Number(amount))) return;
+    const floor = Math.ceil((1 - brings(Number(amount)) / full(Number(amount))) * 100);
+    const fits = Math.floor((pool * (fee / (1 - floorBps / 10_000) - 1) * 0.999) / 1e6);
+    const ways = [...(floor <= MAX_FLOOR_PCT ? [`accept ${floor}% less`] : []), ...(fits >= 1 && fits * 1e6 < Number(amount) && passes(fits * 1e6) ? [`sell ${fits.toLocaleString("en-US")} ${name} or fewer`] : [])];
+    throw new RowError(400, `after fees and its own push on the price, this sale would bring more than ${pct(floorBps)} less than the price that sets it off, so it would not go through. ${ways.length ? `To make it work, ${ways.join(", or ")}` : "Try a different amount"}`);
   }
 
   async function put(tenant: string, id: string, body: any, surface: string | null) {
@@ -175,7 +260,7 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     if (extra) throw new RowError(400, extra === "network" ? "stops are on devnet only" : `unknown field ${extra}`);
     const { wallet, coin, units, all, stopPct, takePct, stopUsd, takeUsd, trailPct, floorPct = 20, hours = 24 } = body;
     if (typeof wallet !== "string" || !MINT.test(wallet)) throw new RowError(400, "bad wallet");
-    if (tenant && wallet !== tenant) throw new RowError(400, `this account makes stops for its own wallet ${tenant} only`);
+    if (tenant && tenant !== home && wallet !== tenant) throw new RowError(400, `this account makes stops for its own wallet ${tenant} only`);
     const asked = JSON.stringify([wallet, coin, units, all, stopPct, takePct, stopUsd, takeUsd, trailPct, floorPct, hours]);
     const old = load(tenant, id);
     // surfaces send the same line again and again: its prices were set the first time
@@ -200,15 +285,15 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     if (!market) throw new RowError(400, "we don't list this coin");
     if (market.program !== CURVE) throw new RowError(400, "a stop works only for a coin still on its pump.fun launch curve");
     if (market.tokenProgram !== TOKEN) throw new RowError(400, "a stop can't hold this coin: it uses a newer kind of token");
-    const [balance, price, usd] = await Promise.all([held({ wallet, id, mint: market.mint, tokenProgram: market.tokenProgram }), poolPrice(rpc, market.mint), stopUsd || takeUsd ? solUsd().catch(() => null) : null, coinNow(market.mint)]);
-    if (!price) throw new RowError(409, "we can't read this coin's price right now; try again in a minute");
+    const [balance, info, usd, curve] = await Promise.all([held({ wallet, id, mint: market.mint, tokenProgram: market.tokenProgram }), poolInfo(rpc, market.mint), stopUsd || takeUsd ? solUsd().catch(() => null) : null, coinNow(market.mint)]);
+    if (!info) throw new RowError(409, "we can't read this coin's price right now; try again in a minute");
     if ((stopUsd || takeUsd) && !usd) throw new RowError(400, "we couldn't price SOL, so we won't guess");
     const text = String(units);
     const amount = all ? balance : typeof units === "number" && /^\d{1,12}(\.\d{1,6})?$/.test(text) ? scale(text, 6)! : 0n;
     if (all && !amount) throw new RowError(400, `this wallet holds no ${market.symbol}`);
     if (amount < 1n) throw new RowError(400, "amount must be at least 0.000001 and have at most 6 decimals");
     if (amount > balance) throw new RowError(400, `this wallet holds ${amountText(String(balance))} ${market.symbol}, less than that`);
-    const p = fromSol(price);
+    const p = curvePrice(curve.sol, curve.token);
     const at = (percent: number | undefined, dollars: number | undefined, sign: number) => (percent ? moved(p, sign * Math.round(percent * 100)) : dollars ? fromSol(dollars / usd!) : 0n);
     const s: Stop = {
       id, tenant, wallet, coin: market.symbol, mint: market.mint, tokenProgram: market.tokenProgram, amount: String(amount), stop: String(at(stopPct, stopUsd, -1)), take: String(at(takePct, takeUsd, 1)),
@@ -219,7 +304,10 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     if (s.stop !== "0" && BigInt(s.stop) >= p) throw new RowError(400, "the price to sell at after a fall must be below the price now");
     if (s.take !== "0" && BigInt(s.take) <= p) throw new RowError(400, "the price to sell at after a rise must be above the price now");
     if (triggers(terms(s), p).some((t) => leastOut(amount, t.price, s.floorBps) < 1n)) throw new RowError(400, "amount is too small to sell");
+    sellable(market.symbol, curve, info.feeBps, terms(s), amount, s.floorBps);
     if (!old && of(tenant).filter((x) => RANK[x.status] < 3).length >= OPEN_MAX) throw new RowError(429, `${OPEN_MAX} open stops is the limit; remove one first`);
+    // it may have been offered to a wallet while all that was read: nothing is awaited between this and the write
+    if (!same(load(tenant, id), old)) throw new RowError(409, "this stop changed while it was being saved; try again");
     write(s);
     logEvent(db, tenant, "stop-saved", id, words(s));
     return viewed(s);
@@ -227,9 +315,17 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
 
   // A draft handed to a wallet may be armed any moment, so it stays as it is until that can no longer land.
   async function mayChange(s: Stop) {
-    if (s.offeredUntil) await refresh(s, true);
+    const asked = now();
+    const l = s.offeredUntil ? await refresh(s, true) : null;
+    // an armed order must not lose its page because the network could not be asked
+    if (l && s.status === "draft" && l.readAt < asked) throw new RowError(503, "we can't check right now whether this stop was armed; try again in a minute");
     if (s.status !== "draft") throw new RowError(409, s.status === "armed" ? "this stop is armed: cancel it from its page" : `this stop is ${s.status}; make a new one`);
     if ((s.offeredUntil ?? 0) > now()) throw new RowError(409, "this stop was just offered to a wallet; change it in a few minutes");
+  }
+
+  function remove(s: Stop) {
+    if (!same(load(s.tenant, s.id), s)) throw new RowError(409, "this stop changed while it was being removed; try again");
+    db.prepare("DELETE FROM stops WHERE tenant = ? AND id = ?").run(s.tenant, s.id);
   }
 
   // ---- what the chain says
@@ -245,6 +341,10 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     l.unstarted = !settled && o.crank === NOBODY;
     if (l.ticks !== Number(o.ticks)) l.tickAt = now();
     l.ticks = Number(o.ticks);
+    // the order as it is stored by now; one removed meanwhile stays removed
+    const kept = load(s.tenant, s.id);
+    if (!kept || RANK[status] < RANK[kept.status]) return;
+    Object.assign(s, kept);
     const before = JSON.stringify(s);
     const from = s.status;
     Object.assign(s, {
@@ -267,7 +367,8 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
 
   async function follow(s: Stop) {
     const l = liveOf(s);
-    if (s.status === "draft" && !s.offeredUntil) return void (l.price = await priceNow(s.mint));
+    // one never offered, as far as we know, is still looked for now and then while its page is open
+    if (s.status === "draft" && !s.offeredUntil && now() - l.baseAt < 30_000) return void (l.price = await priceNow(s.mint));
     const { order, curve, vaultTokens } = await stopAccounts(file, s.wallet, s.id, s);
     const onRollup = async () => {
       try {
@@ -292,6 +393,8 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
       if (o && !vault && o.status !== STATUS.indexOf("sold")) apply(s, { ...o, status: STATUS.indexOf("refunded") }, true);
       else if (found?.owner === file.delegationProgram) await onRollup();
       else if (o) apply(s, o, true);
+      // an order that is there but could not be read is not known to be a draft
+      if (!found || s.status !== "draft") l.readAt = l.baseAt;
       if (found?.owner !== file.delegationProgram) l.price = await priceNow(s.mint);
     }
     await links(s, l, order).catch(() => {});
@@ -318,8 +421,7 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
       }
     }
     const url = (name: string, sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=${name === "fire" ? `custom&customUrl=${encodeURIComponent(file.er)}` : "devnet"}`;
-    for (const [name, sig] of Object.entries(add)) s.tx[name as keyof Stop["tx"]] = url(name, sig!);
-    if (Object.keys(add).length) write(s);
+    if (Object.keys(add).length) save(s, { tx: { ...s.tx, ...Object.fromEntries(Object.entries(add).map(([name, sig]) => [name, url(name, sig!)])) } });
   }
 
   /** Reads the order's chain state at most once a second however many ask; `s` is brought up to date. */
@@ -345,21 +447,22 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     if (action === "cancel") return { instructions: [await cancelInstruction(file, s.wallet, s.id)], chain: er, compute: 0 };
     if (action === "floor") return { instructions: [await floorInstruction(file, s.wallet, s.id, floorBps)], chain: rpc, compute: 0 };
     if (action === "refund") {
-      return { instructions: await refund(s, s.wallet), chain: rpc, compute: 0 };
+      return { instructions: await refund(s), chain: rpc, compute: 0 };
     }
     const coin = await coinNow(s.mint);
     if (action === "sell") return { instructions: [await sellInstruction(file, s.wallet, s.id, coin)], chain: rpc, compute: 400_000 };
-    const price = await poolPrice(rpc, s.mint);
-    if (!price) throw new RowError(409, "we can't read this coin's price right now; try again in a minute");
-    const p = fromSol(price);
+    const info = await poolInfo(rpc, s.mint);
+    if (!info) throw new RowError(409, "we can't read this coin's price right now; try again in a minute");
+    const p = curvePrice(coin.sol, coin.token);
     if (crossed(terms(s), p, p)) throw new RowError(409, "the price has already passed where this stop would sell; make a new one");
     if ((await held(s)) < BigInt(s.amount)) throw new RowError(409, `this wallet holds fewer than ${amountText(s.amount)} ${s.coin} now; make a new stop`);
+    sellable(s.coin, coin, info.feeBps, terms(s), BigInt(s.amount), s.floorBps);
     const armTerms = { ...terms(s), amount: BigInt(s.amount), floorBps: s.floorBps, confirm: CONFIRM, interval: INTERVAL, expiry: BigInt(Math.floor(now() / 1000) + Math.round(s.hours * 3600)) };
     return { instructions: [await armInstruction(file, s.wallet, s.id, coin, armTerms), await delegateInstruction(file, s.wallet, s.id)], chain: rpc, compute: 400_000 };
   }
 
   // the owner's token account may have been closed since, and the coins need somewhere to land
-  const refund = async (s: Stop, payer: string) => [await ownerTokensIfMissing(payer, s.wallet, s), await refundInstruction(file, s.wallet, s.id, s, payer === s.wallet)];
+  const refund = async (s: Stop) => [await ownerTokensIfMissing(s.wallet, s.wallet, s), await refundInstruction(file, s.wallet, s.id, s, true)];
 
   const life = async (chain: Chain) => (await chain.getLatestBlockhash({ commitment: "confirmed" }).send(quick())).value;
 
@@ -372,14 +475,13 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     if (action === "floor" && !(typeof floorPct === "number" && floorPct >= 0 && floorPct <= MAX_FLOOR_PCT)) throw new RowError(400, "the least you accept is 0 to 50 percent under the trigger");
     const { instructions, chain, compute } = await build(s, action, Math.round((floorPct ?? 0) * 100));
     const until = await life(chain);
+    // the terms in it must still be the stored ones
+    if (action === "arm" && !same(load(s.tenant, s.id), s)) throw new RowError(409, "this stop changed while it was being prepared; look at it again");
     const name = `${s.tenant}:${s.id}`;
     // held without the compute limit, which a wallet may set its own way
     const recent = (offered.get(name) ?? []).filter((o) => now() - o.at < 2 * OFFER_MS).slice(-9);
     offered.set(name, [...recent, { action, message: compile(s.wallet, instructions, until).messageBytes as unknown as Uint8Array, at: now() }]);
-    if (action === "arm") {
-      s.offeredUntil = now() + OFFER_MS;
-      write(s);
-    }
+    if (action === "arm") save(s, { offeredUntil: now() + OFFER_MS });
     return { transaction: getBase64EncodedWireTransaction(compile(s.wallet, [...(compute ? [computeLimit(compute)] : []), ...instructions], until)), send: chain === er ? ("rollup" as const) : ("base" as const) };
   }
 
@@ -397,19 +499,27 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
       if (!ok) throw wrong();
       const result = await sendIfSimulates(chain, transaction as Base64EncodedWireTransaction).catch(() => null);
       if (!result) throw new RowError(502, "the network did not answer; look at the status above before trying again");
-      if (!result.sent) throw new RowError(409, action === "sell" ? "the pool would pay less than the least you accept" : "the network refused it in a test run, so it was not sent");
+      if (!result.sent) throw new RowError(409, action === "sell" && tooLittle(result.err) ? "the pool would pay less than the least you accept" : "the network refused it in a test run, so it was not sent");
       sent = result.signature;
     } else {
       if (chain === er || typeof signature !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(signature)) throw new RowError(400, "a signed transaction or its signature is required");
       const found = await landed(signature);
       if (!found) return { signature, confirmed: false };
       const message = getTransactionDecoder().decode(getBase64Encoder().encode(found.transaction[0])).messageBytes as unknown as Uint8Array;
-      if (!given.some((o) => sameWithBudget(message, o.message))) throw wrong();
+      // It is on the chain already, so only what it did matters: a wallet may have put checks of its own around our part.
+      const did = ourPart(message, s.wallet);
+      if (!did || !given.some((o) => ourPart(o.message, s.wallet) === did)) throw wrong();
       if (found.meta?.err) throw new RowError(409, "the network ran that transaction and it failed");
       sent = signature;
     }
     Object.assign(liveOf(s), { at: 0, baseAt: 0 });
     return { signature: sent, confirmed: typeof transaction !== "string" };
+  }
+  // this program's instructions in a transaction the wallet paid for, as text to compare
+  function ourPart(message: Uint8Array, wallet: string) {
+    const m = getCompiledTransactionMessageDecoder().decode(message) as any;
+    const ours = m.instructions.filter((i: any) => m.staticAccounts[i.programAddressIndex] === file.programId);
+    return m.staticAccounts[0] === wallet && ours.length ? JSON.stringify(ours.map((i: any) => [i.accountIndices.map((n: number) => m.staticAccounts[n]), Buffer.from(i.data ?? []).toString("hex")])) : null;
   }
   async function landed(signature: string) {
     for (let i = 0; i < 15; i++) {
@@ -431,11 +541,17 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     }
     if (!feeKey || RANK[s.status] !== 2 || !l.settled || now() - s.changedAt < SALE_MS || now() < l.sellAt) return;
     l.sellAt = now() + RETRY_MS;
-    const live = s.status === "fired" ? await liveCoin(rpc, s.mint) : null;
-    const selling = s.status === "fired" && !live?.complete;
-    const instructions = selling ? [computeLimit(400_000), await sellInstruction(file, s.wallet, s.id, await coinNow(s.mint))] : await refund(s, feeKey.address);
+    const { ownerTokens, curve } = await stopAccounts(file, s.wallet, s.id, s);
+    const c = s.status === "fired" ? await read(rpc, curve) : null;
+    const selling = s.status === "fired" && !late(s) && c?.data[48] === 0;
+    if (!selling && !(await read(rpc, ownerTokens))) {
+      // opening it costs a deposit that the owner would keep, so it is the owner's to pay
+      l.note = "Your wallet's account for this coin is closed: the button here opens it again.";
+      return;
+    }
+    const instructions = selling ? [computeLimit(400_000), await sellInstruction(file, s.wallet, s.id, await coinNow(s.mint))] : [await refundInstruction(file, s.wallet, s.id, s, false)];
     const result = await sendIfSimulates(rpc, getBase64EncodedWireTransaction(await partiallySignTransaction([feeKey.keyPair], compile(feeKey.address, instructions, await life(rpc)))));
-    l.note = selling && !result.sent ? "The pool may be paying less than the least you accept." : "";
+    l.note = selling && !result.sent && tooLittle(result.err) ? "The pool is paying less than the least you accept." : "";
   }
 
   return {
@@ -447,14 +563,14 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
       const s = load(tenant, id);
       if (!s) throw new RowError(404, "no such stop");
       await mayChange(s);
-      db.prepare("DELETE FROM stops WHERE tenant = ? AND id = ?").run(tenant, id);
+      remove(s);
       logEvent(db, tenant, "stop-removed", id);
       return { deleted: true };
     },
     /** By the key in its link, whoever's it is. */
     open(id: string, k: string) {
       const got = Buffer.from(k);
-      const s = db.prepare("SELECT body FROM stops WHERE id = ?").all(id).map(parse).find((x) => {
+      const s = db.prepare("SELECT body, tenant FROM stops WHERE id = ?").all(id).map(parse).find((x) => {
         const want = Buffer.from(key(x));
         return got.length === want.length && timingSafeEqual(got, want);
       });
@@ -470,7 +586,7 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
     send,
     /** One pass over the orders still moving. A failure of one is that one's alone. */
     async watch() {
-      const active = (db.prepare("SELECT body FROM stops WHERE json_extract(body, '$.status') IN ('armed', 'fired', 'cancelled', 'expired') OR (json_extract(body, '$.status') = 'draft' AND json_extract(body, '$.offeredUntil') > ?)").all(now() - 600_000)).map(parse);
+      const active = (db.prepare("SELECT body, tenant FROM stops WHERE json_extract(body, '$.status') IN ('armed', 'fired', 'cancelled', 'expired') OR (json_extract(body, '$.status') = 'draft' AND json_extract(body, '$.offeredUntil') > ?)").all(now() - 600_000)).map(parse);
       const due = active.filter((s) => now() - liveOf(s).at >= (s.status === "armed" || now() - s.changedAt < 300_000 ? 2_000 : 30_000));
       for (let i = 0; i < due.length; i += 5)
         await Promise.all(due.slice(i, i + 5).map(async (s) => {
@@ -480,16 +596,21 @@ export function stopStore({ db, linkSecret, publicUrl, home, file, pump, rpc, er
       for (const [name, l] of lives) if (!l.reading && now() - Math.max(l.at, l.sellAt) > 600_000) lives.delete(name);
       for (const [name, list] of offered) if (list.every((o) => now() - o.at > 2 * OFFER_MS)) offered.delete(name);
     },
-    /** For an owner who deletes their data: drafts go, what the chain holds stays. */
-    clear(tenant: string) {
+    /** For an owner who deletes their data: drafts go, what the chain holds, or may hold, stays. */
+    async clear(tenant: string) {
       const kept: { id: string; why: string }[] = [];
       let removed = 0;
-      for (const s of of(tenant)) {
-        if (s.status === "draft" && (s.offeredUntil ?? 0) < now()) {
-          db.prepare("DELETE FROM stops WHERE tenant = ? AND id = ?").run(tenant, s.id);
+      await Promise.all(of(tenant).map(async (s) => {
+        if (RANK[s.status] === 3) return void kept.push({ id: s.id, why: "it ran: a public record on chain" });
+        try {
+          await mayChange(s);
+          remove(s);
           removed++;
-        } else kept.push({ id: s.id, why: RANK[s.status] === 3 ? "it ran: a public record on chain" : "a stop that may hold your coins: finish it from its page first" });
-      }
+        } catch (e) {
+          if (!(e instanceof RowError)) throw e;
+          kept.push({ id: s.id, why: s.status === "draft" ? e.message : RANK[s.status] === 3 ? "it ran: a public record on chain" : "a stop that may hold your coins: finish it from its page first" });
+        }
+      }));
       return { removed, kept };
     },
   };
