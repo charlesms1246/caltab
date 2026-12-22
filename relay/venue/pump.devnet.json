@@ -30,6 +30,14 @@
    "pool": "G5mNiTAbXJLdtJgRMgZn97mVkrybXpbqJS75oGcGvU8K",
    "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
    "creator": "DqwnVn64F47vh24iCmLdksWkeTiEV3F7ssUqE1n2qf1B"
+  },
+  {
+   "symbol": "FRZ",
+   "mint": "5yvcpRSjBzc63SeEKxdDCkgjHNntbFugM2Rhrn8pAi8L",
+   "program": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+   "pool": "FV8s5S5mx2DGtYXuKg7s6cWmdWTWJNKpLneK4mM9EsRc",
+   "tokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "creator": "J3nn2Hx2XJntdsdEDppysTcskxmFP1nbntcsT2yTto68"
   }
  ]
 }
