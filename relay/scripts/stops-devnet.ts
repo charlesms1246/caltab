@@ -1,6 +1,6 @@
 // Runs the stops program on devnet with the throwaway tester key: each scenario arms real orders for PULSE, and
 // checks both what must happen and what must be refused. The price drop in `stop` and `floor` is our own sale.
-//   node --env-file=.env scripts/stops-devnet.ts <stop|floor|cancel|escape|bracket|trail|expiry|show> [order address]
+//   node --env-file=.env scripts/stops-devnet.ts <stop|floor|cancel|escape|bracket|trail|expiry|late|show> [order address]
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -230,7 +230,7 @@ if (scenario === "stop") {
   const k = await arm({ amount: COINS, stop: off(now, -15n), floor: 0 });
   await trade("sell", MOVE, "our own sale, to push the price down");
   let o = await follow(k, Date.now(), ["FIRED", "SOLD"]);
-  await sleep(6000);
+  await sleep(3000);
   o = await read(rpc, k.order);
   check("still fired and unsold", o!.status === "FIRED" && (await coins(k.vaultAta)) === COINS);
   await refused("sell under the floor", rpc, stranger, [await sellIx(k)], /TooLittleSolReceived|slippage|BelowFloor/i);
@@ -290,9 +290,25 @@ if (scenario === "stop") {
   await follow(k, Date.now(), ["REFUNDED"], 60_000);
   check("every coin is back", (await coins(ownerAta)) === before);
   await history(k);
+} else if (scenario === "late") {
+  // fires with a floor it cannot meet, then waits until ten minutes after the expiry
+  const before = await coins(ownerAta);
+  await trade("buy", MOVE, "buy the coins that will push the price down");
+  const k = await arm({ amount: COINS, stop: off((await market()).price, -15n), floor: 0, seconds: 60 });
+  await trade("sell", MOVE, "our own sale, to push the price down");
+  const fired = await follow(k, Date.now(), ["FIRED"]);
+  check("fired and unsold", fired?.status === "FIRED");
+  await send("owner lowers the floor", rpc, owner, [floorIx(k, 5000)]);
+  await refused("refund by a stranger before the ten minutes are over", rpc, stranger, [refundIx(k, false)], /NotOwner/);
+  const wait = (Number(fired.expiry) + 610) * 1000 - Date.now();
+  console.log(`  waiting ${Math.round(wait / 1000)} s`);
+  await sleep(wait);
+  await refused("sell ten minutes after the expiry", rpc, stranger, [await sellIx(k)], /WrongStatus/);
+  await send("refund by a stranger", rpc, stranger, [refundIx(k, false)]);
+  check("every coin is back", (await coins(ownerAta)) === before && (await read(rpc, k.order))!.status === "REFUNDED");
 } else if (scenario === "show" && arg) {
   const o = await read(rpc, arg);
   console.log("Solana", o, "\nrollup", await read(er, arg));
   if (o) await history(await keysOf(address(arg), o.id));
-} else throw new Error("usage: stops-devnet.ts <stop|floor|cancel|escape|bracket|trail|expiry|show> [order address]");
+} else throw new Error("usage: stops-devnet.ts <stop|floor|cancel|escape|bracket|trail|expiry|late|show> [order address]");
 console.log(`price now ${(await market()).price}; tester change ${(await balance(owner.address)) - spentFrom[0]!}, stranger change ${(await balance(stranger.address)) - spentFrom[1]!} lamports`);

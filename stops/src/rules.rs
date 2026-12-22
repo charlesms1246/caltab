@@ -4,6 +4,7 @@ use crate::StopOrder;
 pub const SCALE: u128 = 1_000_000_000_000;
 pub const BPS: u128 = 10_000;
 pub const MAX_FLOOR: u16 = 5_000;
+pub const GRACE: i64 = 600;
 
 pub const ARMED: u8 = 0;
 pub const FIRED: u8 = 1;
@@ -18,6 +19,12 @@ pub const TRAIL: u8 = 3;
 
 pub fn price(virtual_sol: u64, virtual_token: u64) -> Option<u64> {
     (virtual_sol as u128).checked_mul(SCALE)?.checked_div(virtual_token as u128)?.try_into().ok()
+}
+
+// A fired order may still be sold a little after it expires, because it can fire just before. After that the
+// price it was set for means nothing, and the coins go back instead.
+pub fn too_late(o: &StopOrder, now: i64) -> bool {
+    now >= o.expiry.saturating_add(GRACE)
 }
 
 fn less(value: u64, bps: u16) -> Option<u64> {
@@ -41,12 +48,15 @@ pub fn min_out(o: &StopOrder, reason: u8, floor_bps: u16) -> Option<u64> {
     less(full.try_into().ok()?, floor_bps).filter(|least| *least > 0)
 }
 
-// The trigger this price is across, or 0. A stop comes first, so that a fall past both a stop and a trail
-// is measured from the lower of the two and can still sell.
+// The trigger this price is across, or 0. A fall past both a stop and a trail is measured from the lower of
+// the two, so that the floor of one cannot block a sale the other would allow.
 fn crossed(o: &StopOrder, price: u64) -> Option<u8> {
-    Some(if o.stop > 0 && price <= o.stop {
+    let trail = level(o, TRAIL)?;
+    let stopped = o.stop > 0 && price <= o.stop;
+    let trailed = o.trail_bps > 0 && price <= trail;
+    Some(if stopped && (!trailed || o.stop <= trail) {
         STOP
-    } else if o.trail_bps > 0 && price <= level(o, TRAIL)? {
+    } else if trailed {
         TRAIL
     } else if o.take > 0 && price >= o.take {
         TAKE
@@ -70,9 +80,11 @@ pub fn step(o: &mut StopOrder, price: u64, complete: bool, now: i64, slot: u64) 
     }
     o.high = o.high.max(price);
     let reason = crossed(o, price)?;
+    // a stop and a trail both mean the price fell, so moving between them keeps the count
+    let same_way = o.reason != 0 && (o.reason == TAKE) == (reason == TAKE);
     o.hits = match reason {
         0 => 0,
-        r if r == o.reason => o.hits.checked_add(1)?,
+        _ if same_way => o.hits.checked_add(1)?,
         _ => 1,
     };
     o.reason = reason;
@@ -177,6 +189,37 @@ mod tests {
         let mut o = StopOrder { stop: 2_000_000, trail_bps: 500, ..order() };
         feed(&mut o, &[1_000_000; 2]);
         assert_eq!((o.reason, o.min_out), (STOP, 1_600_000));
+        // the other way round: the trail is at 3.6e6, under the stop
+        let mut o = StopOrder { stop: 3_800_000, trail_bps: 1_000, ..order() };
+        feed(&mut o, &[1_000_000; 2]);
+        assert_eq!((o.reason, o.min_out), (TRAIL, 2_880_000));
+        // between the two, only the higher one is crossed
+        let mut o = StopOrder { stop: 3_800_000, trail_bps: 1_000, ..order() };
+        feed(&mut o, &[3_700_000; 2]);
+        assert_eq!((o.reason, o.min_out), (STOP, 3_040_000));
+    }
+
+    #[test]
+    fn moving_between_a_stop_and_a_trail_keeps_the_count() {
+        let both = || StopOrder { stop: 3_600_000, trail_bps: 500, take: 4_400_000, ..order() };
+        let mut o = both();
+        assert_eq!(feed(&mut o, &[3_760_000, 3_560_000]), 2);
+        assert_eq!((o.reason, o.min_out), (STOP, 2_880_000));
+        let mut o = both();
+        assert_eq!(feed(&mut o, &[3_560_000, 3_760_000]), 2);
+        assert_eq!((o.reason, o.min_out), (TRAIL, 3_040_000));
+        // a rise in between is the other direction
+        let mut o = StopOrder { trail_bps: 5_000, stop: 2_500_000, take: 4_400_000, ..order() };
+        assert_eq!(feed(&mut o, &[2_400_000, 4_400_000, 2_100_000]), 0);
+        assert_eq!((o.hits, o.reason), (1, TRAIL));
+    }
+
+    #[test]
+    fn a_fired_order_can_be_sold_for_ten_minutes_after_it_expires() {
+        let o = order();
+        assert!(!too_late(&o, 1_000) && !too_late(&o, 1_599));
+        assert!(too_late(&o, 1_600));
+        assert!(!too_late(&StopOrder { expiry: i64::MAX, ..order() }, 1_600));
     }
 
     #[test]
