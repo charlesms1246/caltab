@@ -29,6 +29,9 @@ services:
       # pump.fun coins: the venue file per network (mainnet stays shut while its file is unset), the price source, and the read-only mainnet connection
       PUMP_FILE: ${PUMP_FILE:-}
       PUMP_MAINNET_FILE: ${PUMP_MAINNET_FILE:-}
+      # stop orders on devnet: the program and rollup file, and optionally a key that only pays network fees to push a stop's sale
+      STOPS_FILE: ${STOPS_FILE:-}
+      STOP_FEE_KEY_FILE: ${STOP_FEE_KEY_FILE:-}
       COINGECKO_API_KEY: ${COINGECKO_API_KEY:-}
       COINGECKO_BASE: ${COINGECKO_BASE:-}
       MAINNET_RPC_URL: ${MAINNET_RPC_URL:-}

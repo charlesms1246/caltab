@@ -16,6 +16,7 @@ const TABLES: Record<string, string> = {
   telegram: "tenant TEXT PRIMARY KEY, body TEXT NOT NULL",
   connections: "id TEXT PRIMARY KEY, tenant TEXT NOT NULL, body TEXT NOT NULL",
   events: "tenant TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, text TEXT NOT NULL",
+  stops: "id TEXT NOT NULL, body TEXT NOT NULL, tenant TEXT NOT NULL DEFAULT '', PRIMARY KEY (tenant, id)",
   made: "tenant TEXT NOT NULL, at INTEGER NOT NULL",
   sessions: "hash TEXT PRIMARY KEY, tenant TEXT NOT NULL, expires INTEGER NOT NULL",
   tokens: "id TEXT PRIMARY KEY, tenant TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL, created INTEGER NOT NULL",

@@ -78,10 +78,11 @@ export function telegram(db: DatabaseSync, token: string, name: string, request:
         const open = mine.filter((r) => r.mode === "sign" && r.status === "pending" && r.notBefore <= now && now < r.notAfter);
         for (const r of open) if (!link.told.includes(r.id)) messages.push(`Ready to sign: ${words(r)}\n${r.link}`);
         link.told = [...new Set([...link.told, ...open.map((r) => r.id)])].slice(-200);
-        const events = db.prepare("SELECT rowid AS n, kind, ref FROM events WHERE tenant = ? AND rowid > ? AND kind IN ('filled', 'missed') ORDER BY rowid LIMIT 20").all(tenant, link.event) as { n: number; kind: string; ref: string }[];
+        const events = db.prepare("SELECT rowid AS n, kind, ref, text FROM events WHERE tenant = ? AND rowid > ? AND kind IN ('filled', 'missed', 'stop-fired', 'stop-sold', 'stop-expired', 'stop-refunded') ORDER BY rowid LIMIT 20").all(tenant, link.event) as { n: number; kind: string; ref: string; text: string }[];
         for (const e of events) {
           const r = mine.find((x) => x.id === e.ref);
-          if (r) messages.push(`${e.kind === "filled" ? "Filled" : "Missed"}: ${words(r)}\n${r.link}`);
+          if (e.kind.startsWith("stop-")) messages.push(`Stop on devnet: ${e.text}`);
+          else if (r) messages.push(`${e.kind === "filled" ? "Filled" : "Missed"}: ${words(r)}\n${r.link}`);
           link.event = e.n;
         }
         const fired = db.prepare("SELECT at, watch, row FROM fired WHERE tenant = ? AND at > ? ORDER BY at LIMIT 20").all(tenant, link.fired) as { at: number; watch: string; row: string | null }[];

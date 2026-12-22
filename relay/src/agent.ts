@@ -17,9 +17,9 @@ export const agentMay = (method: string, path: string) =>
 
 // The hosted worker: one tenant's orders, watches and hedge results. No limits, feed or button links.
 export const workerMay = (method: string, path: string) =>
-  method === "GET" && (agentMay("GET", path) || path === "/v1/settings" || path === "/v1/export" || path === "/v1/bond")
+  method === "GET" && (agentMay("GET", path) || path === "/v1/settings" || path === "/v1/export" || path === "/v1/bond" || path === "/v1/stops")
     ? true
-    : (/^\/v1\/(rows|watches)\/[0-9a-f]{12}$/.test(path) && (method === "PUT" || method === "DELETE")) ||
+    : (/^\/v1\/(rows|watches|stops)\/[0-9a-f]{12}$/.test(path) && (method === "PUT" || method === "DELETE")) ||
       (/^\/v1\/watches\/[0-9a-f]{12}\/fired$/.test(path) && method === "POST") ||
       (/^\/v1\/hedges\/[a-z]{1,16}$/.test(path) && method === "PUT");
 
